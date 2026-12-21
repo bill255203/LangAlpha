@@ -1,0 +1,73 @@
+"""NYU portfolio risk's skills, each placed in the registry the model reads.
+
+Each description is the `description:` of the skill's SKILL.md frontmatter in
+src/packs/nyu_risk/plugins/nyu_portfolio_risk/skills/, copied verbatim (locked by
+tests/unit/nyu_portfolio_risk/test_plugin.py). The others read risk-dashboard's
+conventions and refresh script, so they require it.
+"""
+
+from __future__ import annotations
+
+from harness.agent.parts import PlacedSkill, SkillDefinition
+
+SKILLS: tuple[PlacedSkill, ...] = (
+    PlacedSkill(
+        SkillDefinition(
+            name="risk-dashboard",
+            description=(
+                "Portfolio risk dashboard built from the user's portfolio CSVs: holdings, gross and net exposure, daily P&L, concentration, correlation heatmap, provisional VaR/ES and fixed stress scenarios, one selector across every portfolio, refreshed on a schedule. Also refreshes the risk numbers the other portfolio-risk skills read. Triggers on risk dashboard, portfolio dashboard, refresh my risk, update the risk numbers, show my books, VaR dashboard."
+            ),
+            skill_md_path="skills/risk-dashboard/SKILL.md",
+            command="risk-dashboard",
+        ),
+        after="xlsx",
+    ),
+    PlacedSkill(
+        SkillDefinition(
+            name="sod-eod-review",
+            description=(
+                "Start-of-day or end-of-day review of the user's portfolios from the risk dashboard's numbers: P&L and exposure changes first, then the news, earnings and macro events behind them, then a few suggestions. Triggers on start of day, end of day, SoD, EoD, morning risk review, close review, what moved my book, daily portfolio summary."
+            ),
+            skill_md_path="skills/sod-eod-review/SKILL.md",
+            command="sod-eod-review",
+            requires=("risk-dashboard",),
+        ),
+        after="risk-dashboard",
+    ),
+    PlacedSkill(
+        SkillDefinition(
+            name="scenario-regime",
+            description=(
+                "Scenario and regime analysis of the user's portfolios: the fixed historical and hypothetical stress scenarios, ad-hoc crisis windows the user asks about, correlation shifts in stress, and market regime detection by volatility threshold and hidden Markov model. Triggers on stress test, scenario analysis, what if rates rise, replay 2008, crisis scenario, regime, risk-on risk-off, volatility regime, correlation breakdown."
+            ),
+            skill_md_path="skills/scenario-regime/SKILL.md",
+            command="scenario-regime",
+            requires=("risk-dashboard",),
+        ),
+        after="sod-eod-review",
+    ),
+    PlacedSkill(
+        SkillDefinition(
+            name="portfolio-construction",
+            description=(
+                "Portfolio construction for the user's books: Black-Litterman with their views, hierarchical risk parity, and constrained mean-variance or minimum-risk optimisation with riskfolio-lib or PyPortfolioOpt, compared with the current weights as suggestions. Triggers on optimise my portfolio, rebalance, target weights, Black-Litterman, HRP, risk parity, efficient frontier, minimum variance, what should my weights be."
+            ),
+            skill_md_path="skills/portfolio-construction/SKILL.md",
+            command="portfolio-construction",
+            requires=("risk-dashboard",),
+        ),
+        after="scenario-regime",
+    ),
+    PlacedSkill(
+        SkillDefinition(
+            name="performance-attribution",
+            description=(
+                "Performance and attribution of the user's portfolios: return, Sharpe, Sortino, hit rate, payoff ratio and drawdowns with quantstats, dollar against risk-normalised P&L, and a split of P&L into benchmark beta and residual alpha, by position, strategy and theme. Triggers on performance, attribution, Sharpe ratio, Sortino, drawdown, hit rate, how did my book do, alpha vs beta, which strategy made money."
+            ),
+            skill_md_path="skills/performance-attribution/SKILL.md",
+            command="performance-attribution",
+            requires=("risk-dashboard",),
+        ),
+        after="portfolio-construction",
+    ),
+)

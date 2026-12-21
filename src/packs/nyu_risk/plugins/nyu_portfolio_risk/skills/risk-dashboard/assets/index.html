@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Portfolio risk</title>
+  <script src="kit.js"></script>
+  <style>
+    body { margin: 0; padding: 16px; background: var(--color-bg-page); color: var(--color-text-primary); font-family: var(--font-ui); }
+    header { display: flex; flex-wrap: wrap; gap: 12px; align-items: baseline; margin-bottom: 12px; }
+    header h1 { font-size: 18px; margin: 0; }
+    select { font: inherit; padding: 4px 8px; background: var(--color-bg-card); color: var(--color-text-primary); border: 1px solid var(--color-border-muted); border-radius: 6px; }
+    .muted { color: var(--color-text-secondary); font-size: 12px; }
+    .tag { font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--color-warning); color: var(--color-warning); }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+    .kpi b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th { text-align: left; font-weight: 500; color: var(--color-text-secondary); padding: 4px 6px; }
+    td { padding: 4px 6px; border-top: 1px solid var(--color-border-muted); }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .up { color: var(--color-up); } .down { color: var(--color-down); }
+    .scroll { max-height: 420px; overflow: auto; }
+    .heat td { text-align: center; padding: 2px; min-width: 34px; font-size: 10px; border: none; }
+    .heat th { font-size: 10px; padding: 2px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Portfolio risk</h1>
+    <select id="book" aria-label="Portfolio"></select>
+    <span class="muted" id="asof"></span>
+    <span class="tag">VaR, ES and stress: 暫定 / provisional</span>
+  </header>
+
+  <la-grid cols="3">
+    <la-card heading="Summary" span="3">
+      <la-updated src="data/risk.json" due="30 8,16 * * 1-5" timezone="America/New_York"></la-updated>
+      <div class="kpis" id="kpis"></div>
+    </la-card>
+    <la-card heading="Holdings" span="2"><div class="scroll"><table id="holdings"></table></div></la-card>
+    <la-card heading="Concentration"><table id="conc"></table></la-card>
+    <la-card heading="Correlation (largest 15)" span="2"><div class="scroll"><table class="heat" id="corr"></table></div></la-card>
+    <la-card heading="Option Greeks"><table id="greeks"></table></la-card>
+    <la-card heading="Stress scenarios (provisional)" span="2"><table id="stress"></table></la-card>
+    <la-card heading="Data gaps"><table id="gaps"></table></la-card>
+  </la-grid>
+
+  <script>
+    // All numbers come from data/risk.json, written by refresh.py. The page
+    // formats them and computes nothing. The path is written out so the
+    // Dashboard's copy carries the file.
+    var data = null;
+    var fmt = function (v, d) { return v == null ? 'n/a' : Number(v).toLocaleString(undefined, { maximumFractionDigits: d == null ? 0 : d }); };
+    var pct = function (v) { return v == null ? 'n/a' : (v * 100).toFixed(1) + '%'; };
+    function cell(tr, text, cls) { var td = tr.insertCell(); td.textContent = text; if (cls) td.className = cls; return td; }
+    function signed(v) { return 'num' + (v > 0 ? ' up' : v < 0 ? ' down' : ''); }
+    function head(table, cols) {
+      table.textContent = '';
+      var tr = table.createTHead().insertRow();
+      cols.forEach(function (c) { var th = document.createElement('th'); th.textContent = c[0]; if (c[1]) th.className = 'num'; tr.appendChild(th); });
+      return table.createTBody();
+    }
+    function kpi(box, label, value, cls) {
+      var d = document.createElement('div'); d.className = 'kpi';
+      var s = document.createElement('span'); s.className = 'muted'; s.textContent = label;
+      var b = document.createElement('b'); b.textContent = value; if (cls) b.className = cls;
+      d.appendChild(s); d.appendChild(b); box.appendChild(d);
+    }
+
+    function draw(name) {
+      var book = data.books[name];
+      var s = book.summary;
+      document.getElementById('asof').textContent = 'Prices as of ' + (s.prices_as_of || 'n/a') + ' · refreshed ' + la.format.ago(data.as_of);
+      var k = document.getElementById('kpis'); k.textContent = '';
+      kpi(k, 'Gross exposure', fmt(s.gross_exposure));
+      kpi(k, 'Net exposure', fmt(s.net_exposure));
+      kpi(k, 'Beta-adj. exposure', fmt(s.beta_adjusted_exposure));
+      kpi(k, '1-day P&L' + (s.pnl_1d_complete ? '' : ' (partial)'), fmt(s.pnl_1d), s.pnl_1d > 0 ? 'up' : s.pnl_1d < 0 ? 'down' : '');
+      kpi(k, 'VaR 99% 1d (prov.)', fmt(s.var_99_1d));
+      kpi(k, 'ES 99% 1d (prov.)', fmt(s.es_99_1d));
+      kpi(k, 'Market value', fmt(s.market_value));
+      kpi(k, 'Positions', s.n_positions);
+
+      var tb = head(document.getElementById('holdings'), [['Position'], ['Type'], ['Qty', 1], ['Price', 1], ['Exposure', 1], ['Weight', 1], ['1d P&L', 1], ['Beta', 1], ['Strategy']]);
+      book.holdings.slice().sort(function (a, b) { return Math.abs(b.exposure || 0) - Math.abs(a.exposure || 0); }).forEach(function (h) {
+        var tr = tb.insertRow();
+        cell(tr, h.key); cell(tr, h.instrument_type); cell(tr, fmt(h.quantity), 'num');
+        cell(tr, fmt(h.price, 2), 'num').title = h.price_source || '';
+        cell(tr, fmt(h.exposure), signed(h.exposure)); cell(tr, pct(h.weight), 'num');
+        cell(tr, fmt(h.pnl_1d), signed(h.pnl_1d)); cell(tr, fmt(h.beta, 2), 'num'); cell(tr, h.strategy || '');
+      });
+
+      var cb = head(document.getElementById('conc'), [['Measure'], ['Value', 1]]);
+      [['Top-5 weight', pct(s.top5_weight)], ['Effective N', fmt(s.effective_n, 1)], ['Long', fmt(s.long_exposure)], ['Short', fmt(s.short_exposure)]].forEach(function (r) { var tr = cb.insertRow(); cell(tr, r[0]); cell(tr, r[1], 'num'); });
+      Object.keys(book.by_strategy).sort(function (a, b) { return Math.abs(book.by_strategy[b]) - Math.abs(book.by_strategy[a]); }).forEach(function (key) {
+        var tr = cb.insertRow(); cell(tr, 'Strategy: ' + key); cell(tr, fmt(book.by_strategy[key]), signed(book.by_strategy[key]));
+      });
+
+      var corr = document.getElementById('corr'); corr.textContent = '';
+      var syms = book.correlation.symbols, m = book.correlation.matrix;
+      if (m.length) {
+        var hr = corr.createTHead().insertRow(); hr.appendChild(document.createElement('th'));
+        syms.forEach(function (x) { var th = document.createElement('th'); th.textContent = x.split(' ')[0]; th.title = x; hr.appendChild(th); });
+        var body = corr.createTBody();
+        m.forEach(function (row, i) {
+          var tr = body.insertRow(); var th = document.createElement('th'); th.textContent = syms[i]; tr.appendChild(th);
+          row.forEach(function (v) {
+            var td = cell(tr, v == null ? '' : v.toFixed(2));
+            if (v != null) td.style.background = 'color-mix(in srgb, ' + (v >= 0 ? 'var(--color-down)' : 'var(--color-up)') + ' ' + Math.round(Math.abs(v) * 70) + '%, transparent)';
+          });
+        });
+      }
+
+      var g = book.greeks;
+      var gb = head(document.getElementById('greeks'), [['Option book'], ['Value', 1]]);
+      [['Delta $', g.delta_dollars], ['Gamma $ per 1%', g.gamma_dollars_1pct], ['Vega per vol pt', g.vega_per_vol_pt], ['Theta per day', g.theta_per_day]].forEach(function (r) { var tr = gb.insertRow(); cell(tr, r[0]); cell(tr, fmt(r[1]), signed(r[1])); });
+
+      var sb = head(document.getElementById('stress'), [['Scenario'], ['P&L', 1], ['% gross', 1], ['Worst position'], ['Notes']]);
+      book.stress.forEach(function (x) {
+        var tr = sb.insertRow(); cell(tr, x.name); cell(tr, fmt(x.pnl), signed(x.pnl));
+        cell(tr, s.gross_exposure ? pct(x.pnl / s.gross_exposure) : 'n/a', 'num');
+        var w = x.worst_positions[0]; cell(tr, w ? w.key + ' ' + fmt(w.pnl) : '');
+        var notes = []; if (x.beta_proxied.length) notes.push(x.beta_proxied.length + ' beta-proxied'); if (x.excluded.length) notes.push(x.excluded.length + ' excluded');
+        cell(tr, notes.join(', '));
+      });
+
+      var gp = head(document.getElementById('gaps'), [['Position'], ['Issue']]);
+      if (!book.gaps.length) { var tr0 = gp.insertRow(); cell(tr0, 'None'); cell(tr0, ''); }
+      book.gaps.forEach(function (x) { var tr = gp.insertRow(); cell(tr, x.symbol); cell(tr, x.issue); });
+    }
+
+    fetch('data/risk.json')
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        data = d;
+        var sel = document.getElementById('book');
+        d.portfolios.concat(['total']).forEach(function (n) { var o = document.createElement('option'); o.value = n; o.textContent = n === 'total' ? 'Total (all books)' : n; sel.appendChild(o); });
+        sel.value = 'total';
+        sel.onchange = function () { draw(sel.value); };
+        draw('total');
+      })
+      .catch(function () { /* <la-updated> says there is no data yet */ });
+  </script>
+</body>
+</html>

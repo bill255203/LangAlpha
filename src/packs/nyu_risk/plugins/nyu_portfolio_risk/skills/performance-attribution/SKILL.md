@@ -1,0 +1,40 @@
+---
+name: performance-attribution
+description: "Performance and attribution of the user's portfolios: return, Sharpe, Sortino, hit rate, payoff ratio and drawdowns with quantstats, dollar against risk-normalised P&L, and a split of P&L into benchmark beta and residual alpha, by position, strategy and theme. Triggers on performance, attribution, Sharpe ratio, Sortino, drawdown, hit rate, how did my book do, alpha vs beta, which strategy made money."
+---
+
+# Performance and attribution
+
+How a book has done and where the money came from: market beta or what is left once beta is taken out.
+
+Read `.agents/skills/risk-dashboard/references/conventions.md` first.
+
+## Which P&L
+
+Say in the first line which one you used.
+
+1. **Recorded P&L**, when the user keeps it: `.agents/drive/personal/portfolios/pnl/<portfolio>.csv` (or `portfolios/pnl/` without a Drive) with columns `date,pnl` (dollars) and optionally `strategy`. Use it as written. It sits in `pnl/` so the risk refresh does not read it as a book.
+2. **Replayed P&L** otherwise: today's holdings over the past year of daily returns, as `refresh.py` replays them for VaR (import it as `scenario-regime` shows; options revalued at today's IV). This is what the current book would have made, not what the PM made; it carries no trading. Label it "replayed, hypothetical".
+
+## Compute, in one `execute_code` call
+
+- Daily P&L in dollars, per position and for the book; daily return = P&L over the day's gross exposure (replayed: today's gross).
+- Benchmark `SPY` from `fetch_history`; risk-free `^IRX`.
+- **quantstats** on the daily return series: `qs.stats.cagr`, `sharpe`, `sortino`, `volatility`, `max_drawdown`, `qs.stats.drawdown_details(qs.stats.to_drawdown_series(returns))` (the five worst: start, trough, recovery, depth, days), `win_rate`, `payoff_ratio`, `profit_factor`, `qs.stats.greeks(returns, benchmark)` for alpha and beta. Pass `rf` as the daily rate.
+- **Hit rate and payoff** per position and per strategy: share of days with positive P&L, and average win over average loss.
+- **Dollar vs risk-normalised**: each position's and strategy's total P&L, and the same divided by its average daily P&L volatility (P&L per unit of risk) and by its share of the book's VaR. A big dollar winner with a worse risk-normalised rank is the finding.
+- **Beta / residual split**: for each position, regress its daily return on SPY's over the period; beta P&L = beta × SPY return × exposure, residual = P&L − beta P&L. Sum by strategy, by theme and for the book. Report the residual's t-stat (mean over standard error); under 2 is indistinguishable from noise.
+
+Print only what the write-up needs.
+
+## Write it
+
+- Headline: the period's P&L, Sharpe, and how much of it was beta.
+- Table 1, the book: return, volatility, Sharpe, Sortino, max drawdown and its dates, hit rate, payoff ratio, alpha, beta.
+- Table 2, by strategy (or theme): dollar P&L, beta P&L, residual P&L, residual t-stat, P&L per unit of risk.
+- The five worst drawdowns, one line each.
+- Two follow-ups, tied to numbers ("Convexity strategy: +$120k but all beta; check whether the options add anything beyond SPY delta").
+- Optionally a quantstats tearsheet: `qs.reports.html(returns, benchmark, output="attribution/<portfolio>-tearsheet.html")`, offered, not by default.
+- Save the figures to `attribution/<YYYY-MM-DD>-<portfolio>.json`.
+
+No P&L history and fewer than 60 days of returns for the book: say attribution needs more history, and report what replay can show.

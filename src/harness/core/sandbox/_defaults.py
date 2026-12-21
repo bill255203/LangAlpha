@@ -74,6 +74,15 @@ DEFAULT_DEPENDENCIES = [
     "scipy",
     "scikit-learn",
     "statsmodels",
+    # Portfolio risk and construction: optimizers (riskfolio-lib and
+    # PyPortfolioOpt, which bring cvxpy), volatility models, option pricing,
+    # performance statistics and regime HMMs.
+    "riskfolio-lib",
+    "PyPortfolioOpt",
+    "arch",
+    "QuantLib",
+    "quantstats",
+    "hmmlearn",
     # Financial data
     # Pinned to the version uv.lock gives the server, so a rebuilt image
     # cannot move the sandbox's Yahoo client ahead of it.
