@@ -18,10 +18,27 @@ Say in the first line which one you used.
 
 ## Compute, in one `execute_code` call
 
+Use `dashboard/quantkit.py`, so the figures match every other run:
+
+```python
+import sys; sys.path.insert(0, "dashboard")
+import quantkit as qk
+book = {b.name: b for b in qk.load_pnl()}["pm_equity"]
+f = qk.pnl_frame(book)                              # strategy columns, pnl, gross, ret
+spy = qk.closes(["SPY"], str(f.index[0].date()))["SPY"].pct_change()
+stats = qk.performance(f["ret"], spy, rf=rf)        # quantstats: Sharpe, Sortino, drawdowns, hit rate, alpha, beta
+split = qk.beta_split(f[list(book.strategies)], f["gross"], spy)   # beta P&L, residual, t-stat, P&L per risk
+factors = qk.factor_exposure(f["ret"])              # Fama-French 5 + momentum betas, alpha, R²
+periods = qk.holding_periods(qk.load_trades())      # entries, exits, closed positions
+```
+
+What each figure means and how to report it:
+
 - Daily P&L in dollars, per position and for the book; daily return = P&L over the day's gross exposure (replayed: today's gross).
 - Benchmark `SPY` from `fetch_history`; risk-free `^IRX`.
 - **quantstats** on the daily return series: `qs.stats.cagr`, `sharpe`, `sortino`, `volatility`, `max_drawdown`, `qs.stats.drawdown_details(qs.stats.to_drawdown_series(returns))` (the five worst: start, trough, recovery, depth, days), `win_rate`, `payoff_ratio`, `profit_factor`, `qs.stats.greeks(returns, benchmark)` for alpha and beta. Pass `rf` as the daily rate.
 - **Hit rate and payoff** per position and per strategy: share of days with positive P&L, and average win over average loss.
+- **Factor exposure**: the Fama-French five factors and momentum (`qk.factor_exposure`); a factor with |t| over 2 explains part of the P&L, and the alpha left after them is the stricter measure of skill than alpha to SPY alone. The factor library lags about two months; say through which date.
 - **Dollar vs risk-normalised**: each position's and strategy's total P&L, and the same divided by its average daily P&L volatility (P&L per unit of risk) and by its share of the book's VaR. A big dollar winner with a worse risk-normalised rank is the finding.
 - **Beta / residual split**: replayed P&L: for each position, regress its daily return on SPY's over the period; beta P&L = beta × SPY return × exposure, residual = P&L − beta P&L; sum by strategy, by theme and for the book. Recorded P&L: regress each strategy's daily P&L on SPY's return times the book's previous-day gross; the fitted part is beta P&L. Report the residual's t-stat (mean over standard error); under 2 is indistinguishable from noise.
 - **By PM and fund**, when portfolios carry `pm` and `fund`: the same table one level up.

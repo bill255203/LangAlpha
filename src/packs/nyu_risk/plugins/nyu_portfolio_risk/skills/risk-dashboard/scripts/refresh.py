@@ -65,7 +65,13 @@ PARAMS: dict[str, Any] = {
     "min_history_days": 60,
     "correlation_max_symbols": 15,
     "label": "暫定 / provisional",
+    "factor_model": "Fama-French 5 + momentum (daily, Kenneth French data library)",
 }
+
+#: Daily factor returns from the Kenneth French data library, in percent.
+FRENCH_URL = "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/{}_CSV.zip"
+FRENCH_FILES = ("F-F_Research_Data_5_Factors_2x3_daily", "F-F_Momentum_Factor_daily")
+FACTORS = ("Mkt-RF", "SMB", "HML", "RMW", "CMA", "Mom")
 
 #: The fixed stress scenarios every skill reads. Historical windows replay the
 #: close-to-close move of each instrument; a hypothetical shock is applied
@@ -350,6 +356,85 @@ def regression_beta(y: pd.Series, x: pd.Series) -> float | None:
     return float(joined.iloc[:, 0].cov(joined.iloc[:, 1]) / var)
 
 
+def factor_regression(
+    y: pd.Series, factors: pd.DataFrame, min_obs: int = 60
+) -> dict[str, Any] | None:
+    """OLS of daily returns on factor returns, with an intercept: betas,
+    t-stats, R² and the annualised alpha. None with too few common days."""
+    df = pd.concat([y.rename("_y"), factors], axis=1, join="inner").dropna()
+    if len(df) < min_obs:
+        return None
+    X = np.column_stack([np.ones(len(df)), df[factors.columns].values])
+    yv = df["_y"].values
+    coef, *_ = np.linalg.lstsq(X, yv, rcond=None)
+    resid = yv - X @ coef
+    dof = max(len(df) - X.shape[1], 1)
+    sigma2 = float(resid @ resid) / dof
+    cov = sigma2 * np.linalg.pinv(X.T @ X)
+    se = np.sqrt(np.clip(np.diag(cov), 0, None))
+    tss = float(((yv - yv.mean()) ** 2).sum())
+    names = list(factors.columns)
+    return {
+        "betas": {n: float(b) for n, b in zip(names, coef[1:])},
+        "t_stats": {
+            n: (float(b / e) if e > 0 else None)
+            for n, b, e in zip(names, coef[1:], se[1:])
+        },
+        "alpha_annual": float(coef[0] * 252),
+        "alpha_t": float(coef[0] / se[0]) if se[0] > 0 else None,
+        "r2": (1 - float(resid @ resid) / tss) if tss > 0 else None,
+        "observations": int(len(df)),
+        "start": df.index[0].date().isoformat(),
+        "end": df.index[-1].date().isoformat(),
+    }
+
+
+def parse_french_csv(text: str) -> pd.DataFrame:
+    """The daily table of a Kenneth French CSV (``YYYYMMDD, v1, v2...`` under a
+    header line), as decimals; the annual tables and notes around it are left out."""
+    rows, columns = [], None
+    for line in text.splitlines():
+        cells = [c.strip() for c in line.split(",")]
+        if columns is None:
+            if len(cells) > 1 and cells[0] == "" and all(cells[1:]):
+                columns = cells[1:]
+            continue
+        if len(cells) != len(columns) + 1 or not (
+            len(cells[0]) == 8 and cells[0].isdigit()
+        ):
+            if rows:
+                break
+            continue
+        rows.append([pd.Timestamp(cells[0])] + [float(c) / 100.0 for c in cells[1:]])
+    frame = pd.DataFrame(rows, columns=["date", *(columns or [])]).set_index("date")
+    return frame.rename(columns={"MOM": "Mom", "Mom   ": "Mom"})
+
+
+def fetch_french_factors(start: str) -> pd.DataFrame | None:
+    """Fama-French five factors and momentum, daily, from ``start``; None when
+    the library cannot be reached (the refresh goes on without factors)."""
+    import io
+    import urllib.request
+    import zipfile
+
+    frames = []
+    try:
+        for name in FRENCH_FILES:
+            req = urllib.request.Request(
+                FRENCH_URL.format(name), headers={"User-Agent": "Mozilla/5.0"}
+            )
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                archive = zipfile.ZipFile(io.BytesIO(resp.read()))
+            frames.append(
+                parse_french_csv(archive.read(archive.namelist()[0]).decode("latin1"))
+            )
+    except Exception:  # noqa: BLE001 - factors are optional
+        return None
+    out = pd.concat(frames, axis=1, join="inner")
+    keep = [c for c in FACTORS if c in out.columns]
+    return out.loc[out.index >= pd.Timestamp(start), keep]
+
+
 def empirical_duration(returns: pd.Series, yield_pct: pd.Series) -> float | None:
     """-d(return)/d(yield), with yield changes in decimal (1bp = 0.0001)."""
     dy = yield_pct.diff() / 100.0
@@ -405,6 +490,8 @@ class MarketData:
     options: dict[str, OptionQuote] = field(default_factory=dict)
     #: Annualised risk-free rate (decimal), or None when unavailable.
     risk_free: float | None = None
+    #: Daily factor returns (decimal), one column per ``FACTORS`` name, or None.
+    factors: pd.DataFrame | None = None
 
 
 def _fx_symbol(currency: str) -> str:
@@ -671,10 +758,23 @@ def compute_portfolio(
     # VaR / ES on the aligned P&L sample.
     var = es = float("nan")
     n_obs = 0
+    factor_exposure = None
     if pnl_vectors:
         sample = pd.concat(pnl_vectors, axis=1).fillna(0.0).sum(axis=1)
         n_obs = int(len(sample))
         var, es = historical_var_es(sample.values, conf)
+        gross_now = sum(
+            abs(h["exposure"]) for h in holdings if h["exposure"] is not None
+        )
+        if md.factors is not None and gross_now:
+            # Today's book replayed, as a return on today's gross.
+            fit = factor_regression(sample / gross_now, md.factors)
+            if fit:
+                fit["dollar_exposure"] = {
+                    k: b * gross_now for k, b in fit["betas"].items()
+                }
+                fit["model"] = params["factor_model"]
+                factor_exposure = fit
 
     # Correlation over the largest positions.
     top = sorted(series_returns, key=lambda k: -series_exposure[k])
@@ -758,6 +858,7 @@ def compute_portfolio(
                 "label": params["label"],
             },
             "correlation": corr,
+            "factors": factor_exposure,
             "stress": stress,
             "gaps": gaps,
         }
@@ -1031,6 +1132,7 @@ def fetch_market_data(
         windows=windows,
         options=fetch_option_quotes(positions),
         risk_free=risk_free,
+        factors=fetch_french_factors(start),
     )
 
 

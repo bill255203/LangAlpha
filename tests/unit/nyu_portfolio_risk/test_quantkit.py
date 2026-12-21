@@ -1,0 +1,95 @@
+"""quantkit: the analysis functions the skills share, on small known inputs."""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from datetime import date
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from tests.unit.nyu_portfolio_risk.conftest import PLUGIN
+
+QUANTKIT = PLUGIN / "skills" / "risk-dashboard" / "scripts" / "quantkit.py"
+
+
+@pytest.fixture(scope="module")
+def qk():
+    spec = importlib.util.spec_from_file_location("nyu_risk_quantkit", QUANTKIT)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["nyu_risk_quantkit"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_pnl_frame_and_beta_split(qk):
+    history = sys.modules["history"]
+    idx = pd.bdate_range("2026-01-02", periods=250)
+    rng = np.random.default_rng(1)
+    spy = pd.Series(rng.normal(0.0004, 0.01, 250), index=idx)
+    gross = 1_000_000.0
+    beta_leg = 0.8 * spy * gross
+    alpha_leg = pd.Series(rng.normal(200, 300, 250), index=idx)
+    book = history.PnlBook(
+        "pm",
+        ("beta_sleeve", "alpha_sleeve"),
+        tuple(
+            (d.date(), gross, (float(beta_leg[d]), float(alpha_leg[d]))) for d in idx
+        ),
+    )
+    f = qk.pnl_frame(book)
+    assert list(f.columns) == ["gross", "beta_sleeve", "alpha_sleeve", "pnl", "ret"]
+    assert np.isnan(f["ret"].iloc[0]) and f["ret"].iloc[1] == pytest.approx(
+        f["pnl"].iloc[1] / gross
+    )
+    split = qk.beta_split(f[["beta_sleeve", "alpha_sleeve"]], f["gross"], spy)
+    assert split.loc["beta_sleeve", "beta"] == pytest.approx(0.8, abs=0.02)
+    assert (
+        abs(split.loc["beta_sleeve", "residual"])
+        < 0.05 * abs(split.loc["beta_sleeve", "pnl"]) + 1
+    )
+    assert split.loc["alpha_sleeve", "residual_t"] > 2
+
+
+def test_weight_metrics_and_changes(qk):
+    idx = pd.bdate_range("2025-01-02", periods=300)
+    rng = np.random.default_rng(2)
+    rets = pd.DataFrame(
+        rng.normal(0.0003, 0.01, (300, 3)), index=idx, columns=["A", "B", "C"]
+    )
+    cur = pd.Series({"A": 0.5, "B": 0.5})
+    new = pd.Series({"A": 0.2, "B": 0.3, "C": 0.5})
+    m = qk.weight_metrics(new, rets, rets["A"], cur)
+    assert m["turnover"] == pytest.approx(0.5)
+    assert m["effective_n"] == pytest.approx(1 / (0.04 + 0.09 + 0.25))
+    assert m["var99_1d"] > 0
+    table = qk.compare({"new": new}, rets, rets["A"], cur)
+    assert (
+        list(table.index) == ["current", "new"]
+        and table.loc["current", "turnover"] == 0
+    )
+    assert qk.largest_changes(new, cur, 1).index[0] == "C"
+
+
+def test_vol_regime_bands(qk):
+    idx = pd.bdate_range("2020-01-01", periods=400)
+    calm = np.random.default_rng(4).normal(0, 0.004, 300)
+    wild = np.random.default_rng(5).normal(0, 0.03, 100)
+    out = qk.vol_regime(pd.Series(np.r_[calm, wild], index=idx))
+    assert out["band"] == "crisis" and out["percentile"] > 0.7
+    assert date.fromisoformat(out["since"]) > idx[300].date()
+
+
+def test_holding_periods(qk):
+    history = sys.modules["history"]
+
+    def t(d, q, s="AAA"):
+        return history.Trade("pm", date.fromisoformat(d), s, "equity", q, 10.0)
+
+    hp = qk.holding_periods(
+        [t("2026-01-02", 100), t("2026-02-02", -100), t("2026-01-05", 50, "BBB")]
+    )
+    assert bool(hp.loc[("pm", "AAA"), "closed"]) and hp.loc[("pm", "AAA"), "days"] == 31
+    assert not bool(hp.loc[("pm", "BBB"), "closed"])

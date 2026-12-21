@@ -1,6 +1,6 @@
 ---
 name: risk-dashboard
-description: "Portfolio risk dashboard built from the user's saved portfolios: holdings, gross and net exposure, daily P&L, concentration, correlation heatmap, provisional VaR/ES and fixed stress scenarios, one selector across every portfolio, refreshed on a schedule. Also refreshes the risk numbers the other portfolio-risk skills read. Triggers on risk dashboard, portfolio dashboard, refresh my risk, update the risk numbers, show my books, VaR dashboard."
+description: "Portfolio risk dashboard built from the user's saved portfolios: holdings, gross and net exposure, daily P&L, concentration, correlation heatmap, provisional VaR/ES, fixed stress scenarios and Fama-French factor exposure, one selector across every portfolio, refreshed on a schedule. Also refreshes the risk numbers the other portfolio-risk skills read. Triggers on risk dashboard, portfolio dashboard, refresh my risk, update the risk numbers, show my books, VaR dashboard."
 ---
 
 # Risk dashboard
@@ -19,7 +19,7 @@ Read `references/conventions.md` first: where positions live, their fields and t
 
 1. **Portfolios.** Read `.agents/user/profile/positions.json`. No portfolios yet: follow `.agents/skills/import-portfolio/SKILL.md` first (the user's file, or the examples). Never read the built-in holdings.
 2. **Folder**, in this workspace, as `dashboard-page` lays it out (read `.agents/skills/dashboard-page/SKILL.md` before writing the page):
-   - `dashboard/refresh.py`, `dashboard/positions.py` and `dashboard/history.py`: copy all three from this skill's `scripts/` unchanged (the last two are the schemas the server checks saves with; the other skills import `history.py` to read trades and P&L).
+   - `dashboard/refresh.py`, `dashboard/positions.py`, `dashboard/history.py` and `dashboard/quantkit.py`: copy all four from this skill's `scripts/` unchanged (`positions.py` and `history.py` are the schemas the server checks saves with; `quantkit.py` holds the analysis functions the other skills call).
    - `dashboard/kit.js`: copy `.agents/skills/dashboard-page/references/kit.js`.
    - `dashboard/index.html`: copy `assets/index.html` from this skill, then adapt it to what the user asked.
 3. **Run it** with ExecuteCode, not Bash (Bash cannot import the data tools):
@@ -48,6 +48,7 @@ One section per panel, all from `data/risk.json` (`books.<name>` for each portfo
 | Correlation heatmap | `correlation.symbols`, `correlation.matrix` (the 15 price series with the most exposure; an option counts under its underlying, a proxied line under its proxy) |
 | VaR / ES, labelled 暫定 / provisional | `var.value`, `var.es`, `var.observations`, `var.method` |
 | Stress scenarios, labelled provisional | `stress[]`: name, `pnl`, `worst_positions`, `beta_proxied`, `excluded` |
+| Factor exposure | `factors`: Fama-French 5 + momentum `betas`, `dollar_exposure`, `t_stats`, `r2`, `alpha_annual`, `start`/`end` (null when the factor library was unreachable) |
 | Data gaps | `gaps[]` |
 
 Keep every number from the JSON; the page computes nothing but formatting and colour. The portfolio selector switches every panel at once. Every panel carries `<la-updated src="data/risk.json" due="30 8,16 * * 1-5" timezone="America/New_York">`.

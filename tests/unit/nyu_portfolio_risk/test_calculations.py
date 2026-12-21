@@ -305,3 +305,31 @@ def test_history_one_symbol_keeps_ticker_level(rf, monkeypatch):
         monkeypatch.setitem(sys.modules, "yfinance", types.SimpleNamespace(download=lambda *a, f=frame, **k: f))
         out = rf._history_yf(["SPY"], "2026-01-01", "2026-01-10")
         assert list(out["SPY"]) == [1.0, 2.0, 3.0], shape
+
+
+def test_factor_regression_recovers_known_betas(rf):
+    rng = np.random.default_rng(3)
+    idx = pd.bdate_range("2025-01-01", periods=400)
+    factors = pd.DataFrame(rng.normal(0, 0.01, (400, 3)), index=idx, columns=["Mkt-RF", "SMB", "Mom"])
+    y = 0.0002 + factors @ np.array([1.2, -0.4, 0.3]) + rng.normal(0, 0.002, 400)
+    fit = rf.factor_regression(pd.Series(y, index=idx), factors)
+    assert fit["betas"]["Mkt-RF"] == pytest.approx(1.2, abs=0.05)
+    assert fit["betas"]["SMB"] == pytest.approx(-0.4, abs=0.05)
+    assert fit["t_stats"]["Mkt-RF"] > 20 and fit["r2"] > 0.9
+    assert fit["alpha_annual"] == pytest.approx(0.05, abs=0.05)
+    assert rf.factor_regression(pd.Series(y[:30], index=idx[:30]), factors) is None
+
+
+def test_parse_french_csv(rf):
+    text = (
+        "This file was created by using the 202610 CRSP database.\n\n"
+        ",Mkt-RF,SMB,HML,RMW,CMA,RF\n"
+        "20261029,   0.50,  -0.10,    0.20,    0.00,   -0.30,    0.02\n"
+        "20261030,  -1.93,    0.38,    1.35,    2.26,    0.98,    0.02\n\n"
+        " Annual Factors: January-December\n,Mkt-RF,SMB\n  2025,  12.0, 1.0\n"
+    )
+    f = rf.parse_french_csv(text)
+    assert list(f.columns[:2]) == ["Mkt-RF", "SMB"] and len(f) == 2
+    assert f.loc["2026-10-30", "HML"] == pytest.approx(0.0135)
+    mom = rf.parse_french_csv("notes\n,Mom\n20261030,  -1.09\n")
+    assert list(mom.columns) == ["Mom"]

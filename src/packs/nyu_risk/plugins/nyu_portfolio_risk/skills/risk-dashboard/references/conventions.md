@@ -39,6 +39,12 @@ Read both with code, never whole into the conversation (each up to 240 KB): `sys
 
 An option past its expiry may stay saved; `refresh.py` leaves it out and lists it under `expired` in `risk.json`.
 
+## Shared functions and data
+
+- Analysis goes through `dashboard/quantkit.py` (construction, regimes, performance, beta split, factor exposure), never a fresh implementation, so two runs give one answer. A method it lacks: write it there as a function, then use it.
+- Factor exposure: Fama-French five factors and momentum, daily, from the Kenneth French data library (no key; about two months behind). `refresh.py` writes each book's betas, dollar exposure and t-stats under `factors`.
+- Macro: the platform's macro tool (`tools.macro`: economic calendar, indicators, Treasury rates; needs the FMP key). FRED through `qk.fred` only with `FRED_API_KEY`; FRED refuses automated CSV downloads.
+
 ## Fixed risk parameters (provisional, 暫定)
 
 Set in `PARAMS` and `SCENARIOS` at the top of `scripts/refresh.py`; quote them, don't restate different ones.

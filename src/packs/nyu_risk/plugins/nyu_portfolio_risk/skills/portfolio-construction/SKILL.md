@@ -36,17 +36,26 @@ Use these unless the user gives others, and print them with the result.
 
 ## Methods
 
-Run what the user asked; with no preference, run all three and compare.
+Run what the user asked; with no preference, run all three and compare. Use the shared functions in `dashboard/quantkit.py` (copied by risk-dashboard), which carry the defaults above, so every run gives the same weights:
 
-1. **Black-Litterman → max Sharpe**: `black_litterman.market_implied_prior_returns(mcaps, 2.5, cov)`, `BlackLittermanModel(cov, pi=prior, absolute_views=..., omega="idzorek", view_confidences=[...])`, then `EfficientFrontier(bl.bl_returns(), bl.bl_cov(), weight_bounds=...)` with `add_sector_constraints(theme_map, lower, upper)` and `max_sharpe(risk_free_rate=rf)`.
-2. **HRP**: `riskfolio.HCPortfolio(returns=...)`, `.optimization(model="HRP", codependence="pearson", rm="MV", linkage="ward")`. Not `pypfopt.HRPOpt`, which fails on the image's SciPy. HRP ignores expected returns; say so.
-3. **Constrained minimum CVaR**: `port = riskfolio.Portfolio(returns=...)`, `port.assets_stats(method_mu="hist", method_cov="ledoit")`, `port.alpha = 0.01` (99%, the VaR convention), bounds and theme caps through `A, B = riskfolio.assets_constraints(constraints, asset_classes)` set on `port.ainequality`, `port.binequality`, then `port.optimization(model="Classic", rm="CVaR", obj="MinRisk", rf=rf, l=0, hist=True)`.
+```python
+import sys; sys.path.insert(0, "dashboard")
+import quantkit as qk
+px = qk.closes(symbols + ["SPY"], start)            # 2y daily closes
+R = qk.returns(px); spy = R.pop("SPY")
+bl = qk.black_litterman(px[R.columns], mcaps, views={"NVDA": 0.15}, confidences=[0.6], themes=theme_map, rf=rf)
+w = {"black_litterman": bl["weights"], "hrp": qk.hrp(R), "min_cvar": qk.min_cvar(R, themes=theme_map, rf=rf)}
+table = qk.compare(w, R, spy, current_weights, rf=rf)  # return, vol, Sharpe, VaR99, top-5, eff. N, beta, turnover
+moves = qk.largest_changes(w["hrp"], current_weights)
+```
 
-If cvxpy fails to solve, say which constraint set failed and retry once with the caps loosened by 5 points, stating that you did.
+- **Black-Litterman → max Sharpe**: no views means the market-implied prior. If the solver fails it retries once with bounds and caps 5 points looser and says so in `bl["note"]`: report it.
+- **HRP** ignores expected returns; say so.
+- **Minimum CVaR** at 99% (the VaR convention). If it raises, name the constraint set and retry once with `max_weight` and `theme_cap` 5 points higher, saying you did.
 
 ## Compare
 
-For current weights and each method's: expected return and volatility (annualised), Sharpe, 99% 1-day historical VaR of the book replayed over the lookback (same convention as `refresh.py`), top-5 weight, effective N, beta to SPY, and turnover. Show the ten largest weight changes.
+`table` has, for current weights and each method: annualised return and volatility, Sharpe, 99% 1-day historical VaR as a share of the book, top-5 weight, effective N, beta to SPY and turnover. Show the ten largest weight changes (`largest_changes`).
 
 ## Write it
 

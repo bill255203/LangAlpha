@@ -42,7 +42,8 @@
     <la-card heading="Correlation (largest 15)" span="2"><div class="scroll"><table class="heat" id="corr"></table></div></la-card>
     <la-card heading="Option Greeks"><table id="greeks"></table></la-card>
     <la-card heading="Stress scenarios (provisional)" span="2"><table id="stress"></table></la-card>
-    <la-card heading="Data gaps"><table id="gaps"></table></la-card>
+    <la-card heading="Factor exposure"><table id="factors"></table><p class="muted" id="factors-note"></p></la-card>
+    <la-card heading="Data gaps" span="3"><table id="gaps"></table></la-card>
   </la-grid>
   <p class="muted">To change positions, attach your holdings file (CSV, Excel, PDF or a screenshot) in the chat, or type /import-portfolio.</p>
 
@@ -115,6 +116,17 @@
       var g = book.greeks;
       var gb = head(document.getElementById('greeks'), [['Option book'], ['Value', 1]]);
       [['Delta $', g.delta_dollars], ['Gamma $ per 1%', g.gamma_dollars_1pct], ['Vega per vol pt', g.vega_per_vol_pt], ['Theta per day', g.theta_per_day]].forEach(function (r) { var tr = gb.insertRow(); cell(tr, r[0]); cell(tr, fmt(r[1]), signed(r[1])); });
+
+      var fb = head(document.getElementById('factors'), [['Factor'], ['Beta', 1], ['$ exposure', 1], ['t', 1]]);
+      var f = book.factors, fnote = document.getElementById('factors-note');
+      var fnames = { 'Mkt-RF': 'Market', SMB: 'Size (SMB)', HML: 'Value (HML)', RMW: 'Profitability (RMW)', CMA: 'Investment (CMA)', Mom: 'Momentum' };
+      if (f) {
+        Object.keys(f.betas).forEach(function (k) {
+          var tr = fb.insertRow(); cell(tr, fnames[k] || k); cell(tr, fmt(f.betas[k], 2), signed(f.betas[k]));
+          cell(tr, fmt(f.dollar_exposure[k]), signed(f.dollar_exposure[k])); cell(tr, fmt(f.t_stats[k], 1), 'num');
+        });
+        fnote.textContent = 'R² ' + fmt(f.r2, 2) + ', alpha ' + pct(f.alpha_annual) + '/yr (t ' + fmt(f.alpha_t, 1) + '); today\'s book replayed ' + f.start + ' to ' + f.end + '. |t| under 2 is noise.';
+      } else { var tf = fb.insertRow(); cell(tf, 'Not available'); cell(tf, ''); cell(tf, ''); cell(tf, ''); fnote.textContent = 'The factor library could not be reached at the last refresh.'; }
 
       var sb = head(document.getElementById('stress'), [['Scenario'], ['P&L', 1], ['% gross', 1], ['Worst position'], ['Notes']]);
       book.stress.forEach(function (x) {

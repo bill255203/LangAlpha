@@ -15,7 +15,7 @@ SKILLS: tuple[PlacedSkill, ...] = (
         SkillDefinition(
             name="risk-dashboard",
             description=(
-                "Portfolio risk dashboard built from the user's saved portfolios: holdings, gross and net exposure, daily P&L, concentration, correlation heatmap, provisional VaR/ES and fixed stress scenarios, one selector across every portfolio, refreshed on a schedule. Also refreshes the risk numbers the other portfolio-risk skills read. Triggers on risk dashboard, portfolio dashboard, refresh my risk, update the risk numbers, show my books, VaR dashboard."
+                "Portfolio risk dashboard built from the user's saved portfolios: holdings, gross and net exposure, daily P&L, concentration, correlation heatmap, provisional VaR/ES, fixed stress scenarios and Fama-French factor exposure, one selector across every portfolio, refreshed on a schedule. Also refreshes the risk numbers the other portfolio-risk skills read. Triggers on risk dashboard, portfolio dashboard, refresh my risk, update the risk numbers, show my books, VaR dashboard."
             ),
             skill_md_path="skills/risk-dashboard/SKILL.md",
             command="risk-dashboard",

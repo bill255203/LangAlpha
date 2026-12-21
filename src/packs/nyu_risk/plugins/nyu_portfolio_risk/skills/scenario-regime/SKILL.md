@@ -36,7 +36,7 @@ When the user names a crisis or period (1987, LTCM 1998, dot-com, 2011 US downgr
 
 ## 3. Regime
 
-In one `execute_code` call on SPY daily returns (10 years, `fetch_history`):
+In one `execute_code` call on SPY daily returns (10 years), with `dashboard/quantkit.py`: `qk.vol_regime(spy)`, `qk.hmm_regime(spy)` and, for the next day's volatility, `qk.garch_vol(spy)`. They implement:
 
 - **Volatility threshold**: 21-day realized vol, annualised. Low under 12%, normal 12 to 20%, high 20 to 30%, crisis over 30%. Report the current reading, its percentile over 10 years, and the date it entered this band.
 - **HMM**: `hmmlearn.hmm.GaussianHMM(n_components=2, covariance_type="full", n_iter=200, random_state=7)` on daily returns and 21-day vol. Name the states by their mean vol (calm / stressed), and report today's state, its probability, and the average length of each state. If hmmlearn is missing, use `statsmodels.tsa.regime_switching.markov_regression.MarkovRegression(returns, k_regimes=2, switching_variance=True)`.
