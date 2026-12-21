@@ -63,6 +63,10 @@ class BookFile(ProfileFile[Stored, Parsed, Changes | None]):
         """Each book's items, by name; ``books`` maps book id to name."""
         raise NotImplementedError
 
+    async def fetch_aggregate(self, conn: Any, book: funds.Book) -> list[Any]:
+        """A fund's total for a management reader; none unless the file has one."""
+        return []
+
     def render_items(
         self, scope: funds.Scope, items: dict[str, list[Any]]
     ) -> tuple[str, str]:
@@ -92,8 +96,11 @@ class BookFile(ProfileFile[Stored, Parsed, Changes | None]):
                 return await self.fetch(user_id, own)
         scope = await funds.fetch_scope(conn, user_id)
         items = await self.fetch_items(
-            conn, {b.book_id: b.name for b in scope.books.values()}
+            conn, {b.book_id: b.name for b in scope.books.values() if not b.nets}
         )
+        for b in scope.books.values():
+            if b.nets:
+                items[b.name] = await self.fetch_aggregate(conn, b)
         return Stored(scope, {k: v for k, v in sorted(items.items()) if v})
 
     def render(self, stored: Stored) -> tuple[str, str]:

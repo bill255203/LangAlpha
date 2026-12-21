@@ -10,6 +10,7 @@ compared book by book (``book_files.py``).
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import sys
 from collections.abc import Mapping
@@ -120,6 +121,26 @@ class PositionsFile(BookFile):
             name = books[row["book_id"]]
             out.setdefault(name, []).append(_position(name, row))
         return out
+
+    async def fetch_aggregate(self, conn: Any, book: funds.Book) -> list[Any]:
+        """Every book of the fund netted by instrument; a tag the books
+        disagree on reads "multiple"."""
+        names = dict(book.nets)
+        merged: dict[str, Any] = {}
+        for row in await funds.rows(conn, _SELECT, list(names)):
+            p = _position(book.name, row)
+            q = merged.get(p.key)
+            if q is None:
+                merged[p.key] = dataclasses.replace(p, notes="")
+                continue
+            merged[p.key] = dataclasses.replace(
+                q,
+                quantity=q.quantity + p.quantity,
+                strategy=q.strategy if q.strategy == p.strategy else "multiple",
+                theme=q.theme if q.theme == p.theme else "multiple",
+                notes="",
+            )
+        return [p for p in merged.values() if abs(p.quantity) > 1e-9]
 
     def render_items(
         self, scope: funds.Scope, items: dict[str, list[Any]]

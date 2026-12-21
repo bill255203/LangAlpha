@@ -34,7 +34,8 @@ _README = """\
 The shared funds the user belongs to, their members and roles, and who
 manages each book. Roles: `admin` (reads and writes every book, manages
 members), `risk` (reads and writes every book), `pm` (reads and writes the
-books whose `pm` is them), `viewer` (reads every book). Only an admin may
+books whose `pm` is them), `viewer` (reads every book), `management` (reads only the fund's total: every book's
+positions netted into one read-only book, and the daily P&L by book). Only an admin may
 change a fund: add or remove members by their account email, change roles,
 set a book's `pm`, rename it. A fund keeps at least one admin. A new entry
 makes a fund with the user as admin. Books come from positions.json; a book

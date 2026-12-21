@@ -6,7 +6,10 @@ reaches a fund's books through a membership with a role:
 - ``admin`` reads and writes every book of the fund and manages its members;
 - ``risk`` reads and writes every book;
 - ``pm`` reads and writes only the books they manage (``pm_user_id``);
-- ``viewer`` reads every book.
+- ``viewer`` reads every book;
+- ``management`` reads the fund's totals only: one read-only book per fund,
+  every book's positions netted, and the daily P&L by book, never a
+  book's own positions or trades.
 
 Everyone also has a personal fund, theirs alone, made on first use. A
 person's three profile files show every book they reach; a save changes only
@@ -30,7 +33,7 @@ from psycopg.rows import dict_row
 
 from src.server.pack_api.user_data import UserDataValidationError
 
-ROLES = ("admin", "risk", "pm", "viewer")
+ROLES = ("admin", "risk", "pm", "viewer", "management")
 #: Roles that may add a book to a fund.
 ADDS_BOOKS = frozenset({"admin", "risk", "pm"})
 
@@ -54,6 +57,9 @@ class Book:
     benchmark: str
     description: str
     writable: bool
+    #: For a fund's aggregate (management): the (book id, name) of every book
+    #: it nets; empty for a real book.
+    nets: tuple[tuple[str, str], ...] = ()
 
     def meta(self) -> dict[str, str]:
         """The book's fields as ``positions.json`` shows them; the fund is
@@ -66,6 +72,8 @@ class Book:
         return out
 
     def why_read_only(self) -> str:
+        if self.nets:
+            return f"it is fund {self.fund.slug}'s total, which management reads only"
         if self.fund.role == "viewer":
             return f"you are a viewer of fund {self.fund.slug}"
         return f"it is another PM's book in fund {self.fund.slug}"
@@ -100,9 +108,21 @@ _BOOKS = """
     SELECT b.book_id::text, b.portfolio, b.fund_id::text, b.pm_user_id, b.pm,
            b.benchmark, b.description
     FROM nyu_books b JOIN nyu_fund_members m ON m.fund_id = b.fund_id
-    WHERE m.user_id = %s AND (m.role <> 'pm' OR b.pm_user_id = %s)
+    WHERE m.user_id = %s AND m.role <> 'management'
+      AND (m.role <> 'pm' OR b.pm_user_id = %s)
     ORDER BY b.portfolio
 """
+_MANAGED = """
+    SELECT b.book_id::text, b.portfolio, b.fund_id::text
+    FROM nyu_books b JOIN nyu_fund_members m ON m.fund_id = b.fund_id
+    WHERE m.user_id = %s AND m.role = 'management'
+    ORDER BY b.portfolio
+"""
+
+
+def aggregate_name(slug: str) -> str:
+    """The book name a fund's total takes in a management reader's files."""
+    return f"{slug[:52]}-aggregate"
 
 
 async def fetch_scope(conn: Any, user_id: str) -> Scope:
@@ -123,7 +143,26 @@ async def fetch_scope(conn: Any, user_id: str) -> Scope:
             r["description"],
             writable,
         )
-    return Scope(user_id, {f.slug: f for f in funds.values()}, books)
+    nets: dict[str, list[tuple[str, str]]] = {}
+    for r in await rows(conn, _MANAGED, user_id):
+        nets.setdefault(r["fund_id"], []).append((r["book_id"], r["portfolio"]))
+    for fund_id, members in nets.items():
+        fund = funds[fund_id]
+        name = aggregate_name(fund.slug)
+        books[name] = Book(
+            "",
+            name,
+            fund,
+            None,
+            "",
+            "",
+            f"{fund.name}: every book netted (management view)",
+            False,
+            tuple(members),
+        )
+    return Scope(
+        user_id, {f.slug: f for f in funds.values()}, dict(sorted(books.items()))
+    )
 
 
 def personal_slug(user_id: str) -> str:

@@ -22,8 +22,9 @@ Books belong to funds that several people share; `funds.json` lists the user's f
 | `risk` | every book | every book |
 | `pm` | the books whose `pm` is them | those books |
 | `viewer` | every book | nothing |
+| `management` | the fund's total only: one book `<fund>-aggregate` with every book's positions netted, and its daily P&L by book; no book's own positions, no trades | nothing |
 
-A book the user may only read carries `"access": "read"` in `positions.json`: report on it, never change it (the server refuses). Everyone has a personal fund for books no one else sees; a new portfolio goes there unless it names a `fund`. Book names stay distinct across everything a person belongs to, so a name is enough to find a book.
+A book the user may only read carries `"access": "read"` in `positions.json`: report on it, never change it (the server refuses). For a management reader, the aggregate book is the fund: report its risk and the P&L by book, and say that positions of a single book are not shown to them rather than inferring them. Everyone has a personal fund for books no one else sees; a new portfolio goes there unless it names a `fund`. Book names stay distinct across everything a person belongs to, so a name is enough to find a book.
 
 ## Trades and daily P&L
 

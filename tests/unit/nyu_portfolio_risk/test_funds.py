@@ -93,3 +93,77 @@ async def test_new_books_and_fund_moves():
     with pytest.raises(UserDataValidationError) as err:
         await _plan(file, stored, [_book("eq", fund="other")])
     assert "can't move" in err.value.hint
+
+
+async def test_management_reads_the_fund_netted(monkeypatch):
+    from datetime import date
+
+    from src.packs.nyu_risk import funds
+    from src.packs.nyu_risk import history_files as hf
+
+    fund = funds.Fund("f1", "fund", "Fund", False, "management")
+    total = funds.Book(
+        "",
+        funds.aggregate_name("fund"),
+        fund,
+        None,
+        "",
+        "",
+        "",
+        False,
+        (("b1", "eq"), ("b2", "macro")),
+    )
+    scope = funds.Scope("u1", {"fund": fund}, {total.name: total})
+    held = {
+        "b1": [("SPY", 100, "beta"), ("AAPL", 10, "tech")],
+        "b2": [("SPY", -100, "hedge"), ("TLT", 50, "rates")],
+    }
+
+    async def positions(conn, sql, ids):
+        assert sorted(ids) == ["b1", "b2"]
+        return [
+            {"book_id": b, "s": s, "q": q, "st": st}
+            for b in ids
+            for s, q, st in held[b]
+        ]
+
+    monkeypatch.setattr(funds, "rows", positions)
+    monkeypatch.setattr(
+        pf,
+        "_position",
+        lambda name, r: pf.schema().Position(
+            name, r["s"], "equity", r["q"], strategy=r["st"]
+        ),
+    )
+    netted = await pf.PositionsFile().fetch_aggregate(None, total)
+    # SPY nets to zero and drops out; nothing says which book held what.
+    assert {(p.symbol, p.quantity, p.strategy) for p in netted} == {
+        ("AAPL", 10, "tech"),
+        ("TLT", 50, "rates"),
+    }
+
+    stored = Stored(scope, {total.name: netted})
+    file = pf.PositionsFile()
+    content, _ = file.render(stored)
+    assert json.loads(content)["portfolios"][0]["access"] == "read"
+    with pytest.raises(UserDataValidationError) as err:
+        await _plan(file, stored, [_book(total.name, fund="fund")])
+    assert "management reads only" in err.value.hint
+    with pytest.raises(UserDataValidationError):
+        await _plan(
+            file, stored, [*json.loads(content)["portfolios"], _book("x", fund="fund")]
+        )
+
+    async def pnl(conn, sql, ids):
+        d = date(2026, 1, 2)
+        return [
+            {"book_id": "b1", "pnl_date": d, "gross_exposure": 100, "pnl": 5},
+            {"book_id": "b1", "pnl_date": d, "gross_exposure": 100, "pnl": 1},
+            {"book_id": "b2", "pnl_date": d, "gross_exposure": 50, "pnl": -2},
+        ]
+
+    monkeypatch.setattr(funds, "rows", pnl)
+    (book,) = await hf.PnlFile().fetch_aggregate(None, total)
+    assert book.strategies == ("eq", "macro") and book.rows == (
+        (date(2026, 1, 2), 150.0, (6.0, -2.0)),
+    )

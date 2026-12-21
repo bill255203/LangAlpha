@@ -270,6 +270,31 @@ class PnlFile(BookFile):
             by_book.setdefault(books[row["book_id"]], []).append(row)
         return {name: [_pnl_book(name, rows)] for name, rows in by_book.items()}
 
+    async def fetch_aggregate(self, conn: Any, book: funds.Book) -> list[Any]:
+        """The fund's daily P&L with one column per book (each book's
+        strategies summed) and the books' gross exposure summed."""
+        names = dict(book.nets)
+        days: dict[Any, dict[str, Any]] = {}
+        for row in await funds.rows(conn, _SELECT_PNL, list(names)):
+            day = days.setdefault(row["pnl_date"], {"gross": {}, "pnl": {}})
+            b = names[row["book_id"]]
+            if row["gross_exposure"] is not None:
+                day["gross"][b] = float(row["gross_exposure"])
+            if row["pnl"] is not None:
+                day["pnl"][b] = day["pnl"].get(b, 0.0) + float(row["pnl"])
+        if not days:
+            return []
+        cols = tuple(sorted({b for d in days.values() for b in d["pnl"]}))
+        rows = tuple(
+            (
+                d,
+                sum(v["gross"].values()) if v["gross"] else None,
+                tuple(v["pnl"].get(c) for c in cols),
+            )
+            for d, v in sorted(days.items())
+        )
+        return [schema().PnlBook(book.name, cols, rows)]
+
     def render_items(
         self, scope: funds.Scope, items: dict[str, list[Any]]
     ) -> tuple[str, str]:

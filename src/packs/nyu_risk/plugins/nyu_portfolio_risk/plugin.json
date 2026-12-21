@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "nyu-portfolio-risk",
   "version": "0.1.0",
-  "description": "Portfolio risk for PMs and risk managers, on positions, trades and daily P&L kept in funds shared by role (admin, risk, PM, viewer): a risk engine the agent calls as tools, import from any holdings file or a simulated four-PM fund, a risk dashboard refreshed on a schedule, start- and end-of-day reviews, scenarios and regimes, portfolio construction and performance attribution. Every risk figure is provisional until the risk methodology is agreed.",
+  "description": "Portfolio risk for PMs and risk managers, on positions, trades and daily P&L kept in funds shared by role (admin, risk, PM, viewer, management): a risk engine the agent calls as tools, import from any holdings file or a simulated four-PM fund, a risk dashboard refreshed on a schedule, start- and end-of-day reviews, scenarios and regimes, portfolio construction and performance attribution. Every risk figure is provisional until the risk methodology is agreed.",
   "author": {
     "name": "NYU VIP Agentic AI in Risk Management"
   },
