@@ -4,13 +4,26 @@ Every skill in this plugin follows these. They exist so the same question gets t
 
 ## Where portfolios live
 
-- Every portfolio of the user is in `.agents/user/profile/positions.json`: rows in the server's database, private to the user, the same in every workspace. Write it only through the import-portfolio skill; the server checks every save against `scripts/positions.py` and keeps nothing until all of it passes.
+- Every portfolio the user reaches is in `.agents/user/profile/positions.json`: rows in the server's database, the same in every workspace, their own books and those of the funds they belong to. Write it only through the import-portfolio skill; the server checks every save against `scripts/positions.py` and keeps nothing until all of it passes.
 - Positions come only from this file. Never from the built-in holdings (`portfolio.json`, `<la-portfolio>`, `portfolio.holdings`), which have no options terms or strategy tags.
 - Empty: import first (`.agents/skills/import-portfolio/SKILL.md`), from the user's file, the examples or the simulated fund.
 
 ## The fund hierarchy
 
-Fund, then PM, then the positions' `strategy` tags. A portfolio places itself with optional `fund`, `pm`, `benchmark` (a Yahoo symbol; `SPY` when absent) and `description` beside its `name`. Group by `fund` and `pm` when the user asks about a fund or a PM; a portfolio without them stands alone.
+Fund, then PM (book), then the positions' `strategy` tags. A portfolio carries `fund` (absent for one in the user's personal fund), `pm`, `benchmark` (a Yahoo symbol; `SPY` when absent) and `description` beside its `name`. Group by `fund` and `pm` when the user asks about a fund or a PM; a portfolio without them stands alone.
+
+## Funds and access
+
+Books belong to funds that several people share; `funds.json` lists the user's funds, members and roles:
+
+| Role | Reads | Writes |
+|---|---|---|
+| `admin` | every book of the fund | every book; members, roles, each book's `pm` |
+| `risk` | every book | every book |
+| `pm` | the books whose `pm` is them | those books |
+| `viewer` | every book | nothing |
+
+A book the user may only read carries `"access": "read"` in `positions.json`: report on it, never change it (the server refuses). Everyone has a personal fund for books no one else sees; a new portfolio goes there unless it names a `fund`. Book names stay distinct across everything a person belongs to, so a name is enough to find a book.
 
 ## Trades and daily P&L
 

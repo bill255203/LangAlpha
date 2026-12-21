@@ -52,6 +52,9 @@ MAX_POSITIONS = 2000
 #: What a portfolio may say of itself besides its positions, with each one's
 #: longest value. ``fund`` and ``pm`` place it in the hierarchy.
 BOOK_FIELDS = {"fund": 64, "pm": 100, "benchmark": 20, "description": 500}
+#: Set by the server on a portfolio the reader may only read ("read"); a
+#: save may carry it back, and it is otherwise ignored.
+ACCESS_KEY = "access"
 _TEXT_MAX = {
     "symbol": 50,
     "underlying": 50,
@@ -328,7 +331,7 @@ def parse_book(
         if not isinstance(entry, dict):
             problems.append((at, 'each portfolio is {"name": ..., "positions": [...]}'))
             continue
-        unknown = sorted(set(entry) - {"name", "positions", *BOOK_FIELDS})
+        unknown = sorted(set(entry) - {"name", "positions", ACCESS_KEY, *BOOK_FIELDS})
         if unknown:
             problems.append(
                 (
@@ -421,7 +424,11 @@ def book_payload(
         "portfolios": [
             {
                 "name": name,
-                **{f: meta[name][f] for f in BOOK_FIELDS if f in meta.get(name, {})},
+                **{
+                    f: meta[name][f]
+                    for f in (*BOOK_FIELDS, ACCESS_KEY)
+                    if f in meta.get(name, {})
+                },
                 "positions": [p.to_row() for p in positions],
             }
             for name, positions in books.items()

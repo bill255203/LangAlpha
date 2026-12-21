@@ -1,11 +1,11 @@
 ---
 name: import-portfolio
-description: "Import or change the user's portfolios for the risk skills: turn any holdings file they attach (broker CSV or Excel export, PDF statement, screenshot) into positions saved privately in their profile, import a trade blotter or daily P&L history, load the example portfolios or a simulated four-PM fund with two years of trades and P&L, or edit, rename or remove positions and portfolios. Use when the user attaches a holdings, trades or P&L file, even with no message. Triggers on import portfolio, upload my positions, here are my holdings, here are my trades, P&L history, update my book, load the example portfolios, simulated fund, demo data, add, cut or close a position, remove a portfolio."
+description: "Import or change the user's portfolios for the risk skills: turn any holdings file they attach (broker CSV or Excel export, PDF statement, screenshot) into positions saved in their profile, import a trade blotter or daily P&L history, load the example portfolios or a simulated four-PM fund with two years of trades and P&L, edit, rename or remove positions and portfolios, or share a fund with others by role. Use when the user attaches a holdings, trades or P&L file, even with no message. Triggers on import portfolio, upload my positions, here are my holdings, here are my trades, P&L history, update my book, load the example portfolios, simulated fund, demo data, add, cut or close a position, remove a portfolio, add a member, share my fund."
 ---
 
 # Import portfolio
 
-The user's portfolios live in `.agents/user/profile/positions.json`: their database rows shown as one file, private to them and the same in every workspace. Every risk skill reads it. This skill is the only way positions get in: read what the user gave, map it to the file's fields, confirm, then write.
+The portfolios the user reaches live in `.agents/user/profile/positions.json`: database rows shown as one file, the same in every workspace. Their own books are theirs alone; a shared fund's books are shown to its members by role (`funds.json`, and the conventions' "Funds and access"). Leave a book marked `"access": "read"` as it is: the server refuses a change to it. Every risk skill reads it. This skill is the only way positions get in: read what the user gave, map it to the file's fields, confirm, then write.
 
 Read `.agents/skills/risk-dashboard/references/conventions.md` first: every field's rule.
 
@@ -49,13 +49,14 @@ sys.argv = ["simulate.py", "--write-profile"]
 runpy.run_path(".agents/skills/import-portfolio/scripts/simulate.py", run_name="__main__")
 ```
 
-It merges with the user's own portfolios, runs the server's checks first, and prints each book's counts and P&L. Say the data is made up, priced at real market prices, and offer to refresh the dashboard.
+It puts the four books in the fund `stern_fund` (made, with the user as admin, if no one has it; if it is someone else's, add `"--fund", "<another_name>"` to `sys.argv`), merges with the user's other portfolios, runs the server's checks first, and prints each book's counts and P&L. Say the data is made up, priced at real market prices, and offer to refresh the dashboard.
 
 ## Other changes
 
 - **Examples** (positions only, no history): add the portfolios of this skill's `examples/positions.json` (`pm_equity`: US equities, options, cash; `pm_macro`: futures, bonds, gold, index options) to the file, and say they are made-up positions priced at real market prices. If the user already has one by that name, ask before replacing it.
 - **Edit** ("cut TSLA to 500", "close the SPY puts", "move NVDA to ai_semis"): Edit the file in place and say what changed.
 - **Remove or rename a portfolio:** confirm first, naming the portfolio and its position count.
+- **Share a fund** ("add ben@nyu.edu as PM of pm_macro", "let the risk team see the fund"): edit `funds.json`. Only the fund's admin can; the person needs an account (signed in once). Confirm first, naming the person, the role and what it lets them read and change.
 - An option past its expiry may stay in the file; the refresh leaves it out and says so. Offer to remove it.
 
 ## Rules

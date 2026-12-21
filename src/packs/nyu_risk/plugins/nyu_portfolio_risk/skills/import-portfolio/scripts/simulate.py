@@ -456,6 +456,11 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--out", type=Path, default=Path("work/simulated"))
     ap.add_argument("--write-profile", action="store_true")
+    ap.add_argument(
+        "--fund",
+        default=FUND,
+        help="the fund the four books go to; made, with you as admin, if new",
+    )
     args = ap.parse_args(argv)
     rng = np.random.default_rng(args.seed)
     today = date.today()
@@ -544,7 +549,7 @@ def main(argv: list[str] | None = None) -> None:
         k: v for k, v in own_books.items() if k not in out_books
     } | out_books
     for name in out_books:
-        meta[name] = {"fund": FUND, **BOOKS[name]}
+        meta[name] = {"fund": args.fund, **BOOKS[name]}
     own_trades = history.parse_trades(_load(PROFILE / "trades.json", "trades"))
     merged_trades = sorted(
         [t for t in own_trades if t.portfolio not in out_books] + out_trades,

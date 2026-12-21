@@ -1,10 +1,12 @@
-"""The user's trades and daily P&L as ``trades.json`` and ``pnl.json``.
+"""Trades and daily P&L of every book a person reaches, as ``trades.json``
+and ``pnl.json``.
 
-The rows are ``nyu_trades`` and ``nyu_pnl_daily``; every save is checked by
-the history schema the skills read with (``history.py`` in the risk-dashboard
-skill, loaded here by its path, as ``positions_file`` loads its schema). A
-save replaces the user's rows of that file in one transaction. The files are
-written one row a line rather than through the profile folder's indented
+The rows are ``nyu_trades`` and ``nyu_pnl_daily``, by book; every save is
+checked by the history schema the skills read with (``history.py`` in the
+risk-dashboard skill, loaded here by its path, as ``positions_file`` loads
+its schema), then compared book by book (``book_files.py``): only the books a
+save changed are rewritten, and only by someone who may write them. The files
+are written one row a line rather than through the profile folder's indented
 JSON: both pass the computer's file mount, which holds 256 KB a file.
 """
 
@@ -19,12 +21,10 @@ from types import ModuleType
 from typing import Any
 
 from harness.agent.parts import CallContext
+from src.packs.nyu_risk import funds
+from src.packs.nyu_risk.book_files import BookFile, Changes, Parsed
 from src.server.pack_api.user_data import (
-    Plan,
-    ProfileFile,
-    Rows,
     UserDataValidationError,
-    fetch_rows,
     parse_json,
     stamp_version,
 )
@@ -68,31 +68,24 @@ def _version(text: str) -> str:
     return stamp_version({"text": text})["__version__"]
 
 
-async def _fetch(conn: Any, query: str, user_id: str) -> Rows:
-    if conn is None:
-        from src.server.pack_api.db import get_db_connection
-
-        async with get_db_connection() as own:
-            return await fetch_rows(own, query, user_id)
-    return await fetch_rows(conn, query, user_id)
-
-
 # ---- trades
 
 _SELECT_TRADES = """
-    SELECT portfolio, trade_date, symbol, instrument_type, quantity, price, strike,
+    SELECT book_id::text, trade_date, symbol, instrument_type, quantity, price, strike,
            expiry, option_right, underlying, multiplier, fees, strategy, notes
     FROM nyu_trades
-    WHERE user_id = %s
+    WHERE book_id = ANY(%s::uuid[])
     ORDER BY trade_order
 """
 
 _TRADES_README = """\
 ## trades.json
 
-The user's trades, one a line, oldest first, kept in the database and private
-to them. Quantity is signed: buy +, sell -. Add a trade blotter or a single
-trade through the import-portfolio skill; the server checks every save and
+The trades of every book the user reaches (see positions.json), one a line,
+oldest first. Quantity is signed: buy +, sell -. Add a trade blotter or a
+single trade through the import-portfolio skill; a trade's portfolio names
+its book (a new name is a new book in the user's personal fund). Leave the
+trades of a read-only book as they are. The server checks every save and
 keeps nothing until all of it passes. At most 240 KB as saved (about 1,500
 trades): keep the most recent. Read it with code (`history.load_trades`),
 not whole into the conversation.
@@ -106,9 +99,9 @@ not whole into the conversation.
 """
 
 
-def _trade(row: dict[str, Any]) -> Any:
+def _trade(name: str, row: dict[str, Any]) -> Any:
     return schema().Trade(
-        portfolio=row["portfolio"],
+        portfolio=name,
         date=row["trade_date"],
         symbol=row["symbol"],
         instrument_type=row["instrument_type"],
@@ -125,51 +118,57 @@ def _trade(row: dict[str, Any]) -> Any:
     )
 
 
-class TradesFile(ProfileFile[Rows, list[Any], list[Any] | None]):
+class TradesFile(BookFile):
     readme = _TRADES_README
+    file = TRADES_FILE
 
-    async def fetch(self, user_id: str, conn: Any = None) -> Rows:
-        return await _fetch(conn, _SELECT_TRADES, user_id)
+    async def fetch_items(
+        self, conn: Any, books: dict[str, str]
+    ) -> dict[str, list[Any]]:
+        out: dict[str, list[Any]] = {}
+        for row in await funds.rows(conn, _SELECT_TRADES, list(books)):
+            name = books[row["book_id"]]
+            out.setdefault(name, []).append(_trade(name, row))
+        return out
 
-    def render(self, rows: Rows) -> tuple[str, str]:
-        text = schema().trades_text([_trade(r) for r in rows])
+    def render_items(
+        self, scope: funds.Scope, items: dict[str, list[Any]]
+    ) -> tuple[str, str]:
+        # The order the schema keeps: date, then portfolio, each book's own
+        # order within a day.
+        trades = sorted(
+            (t for ts in items.values() for t in ts),
+            key=lambda t: (t.date, t.portfolio),
+        )
+        text = schema().trades_text(trades)
         return text, _version(text)
+
+    def key(self, item: Any) -> Any:
+        return item.to_row()
+
+    def label(self, name: str, item: Any) -> str:
+        return f"{name}: {item.date} {item.key} {item.quantity:g}"
 
     async def parse(
         self, user_id: str, call: CallContext, content: str, served: str | None
-    ) -> list[Any]:
+    ) -> Parsed:
         rules = schema()
         try:
-            return rules.parse_trades(
+            trades = rules.parse_trades(
                 parse_json(content, TRADES_FILE), today=date.today()
             )
         except rules.PortfolioValidationError as e:
             raise _refused(TRADES_FILE, e) from None
+        by_book: dict[str, list[Any]] = {}
+        for t in trades:
+            by_book.setdefault(t.portfolio, []).append(t)
+        return Parsed(by_book)
 
-    def plan(
-        self, call: CallContext, parsed: list[Any], rows: Rows
-    ) -> Plan[list[Any] | None]:
-        old = [_trade(r) for r in rows]
-        if [t.to_row() for t in parsed] == [t.to_row() for t in old]:
-            return Plan(None)
-        kept = {repr(t.to_row()) for t in parsed}
-        gone = [
-            f"{t.portfolio}: {t.date} {t.key} {t.quantity:g}"
-            for t in old
-            if repr(t.to_row()) not in kept
-        ]
-        return Plan(parsed, gone)
-
-    async def commit(
-        self, user_id: str, changes: list[Any] | None, conn: Any
-    ) -> str | None:
-        if changes is None:
-            return None
+    async def write_book(self, conn: Any, book_id: str, items: list[Any]) -> None:
         values = [
             (
-                user_id,
+                book_id,
                 order,
-                t.portfolio,
                 t.date,
                 t.symbol,
                 t.instrument_type,
@@ -184,45 +183,47 @@ class TradesFile(ProfileFile[Rows, list[Any], list[Any] | None]):
                 t.strategy,
                 t.notes,
             )
-            for order, t in enumerate(changes)
+            for order, t in enumerate(items)
         ]
         async with conn.cursor() as cur:
-            await cur.execute("DELETE FROM nyu_trades WHERE user_id = %s", (user_id,))
+            await cur.execute("DELETE FROM nyu_trades WHERE book_id = %s", (book_id,))
             if values:
                 await cur.executemany(
                     """
                     INSERT INTO nyu_trades (
-                        user_id, trade_order, portfolio, trade_date, symbol,
+                        book_id, trade_order, trade_date, symbol,
                         instrument_type, quantity, price, strike, expiry,
                         option_right, underlying, multiplier, fees, strategy, notes
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """,
                     values,
                 )
-        counts: dict[str, int] = {}
-        for t in changes:
-            counts[t.portfolio] = counts.get(t.portfolio, 0) + 1
-        span = f", {changes[0].date} to {changes[-1].date}" if changes else ""
-        by = ", ".join(f"{k} {v}" for k, v in counts.items()) or "none"
-        return f"saved {len(changes)} trades ({by}){span}"
+
+    def report(self, changes: Changes) -> str:
+        parts = []
+        for name, ts in changes.books.items():
+            span = f", {ts[0].date} to {ts[-1].date}" if ts else " (cleared)"
+            parts.append(f"{name} {len(ts)}{span}")
+        return "saved trades: " + "; ".join(parts)
 
 
 # ---- daily P&L
 
 _SELECT_PNL = """
-    SELECT portfolio, pnl_date, strategy, column_order, pnl, gross_exposure
+    SELECT book_id::text, pnl_date, strategy, column_order, pnl, gross_exposure
     FROM nyu_pnl_daily
-    WHERE user_id = %s
-    ORDER BY portfolio, pnl_date, column_order
+    WHERE book_id = ANY(%s::uuid[])
+    ORDER BY pnl_date, column_order
 """
 
 _PNL_README = """\
 ## pnl.json
 
-The user's recorded daily P&L, one row a portfolio-day, portfolios in name order: the gross exposure,
-then each strategy's dollar P&L (one column `pnl` when the book has no split).
-Kept in the database and private to them; add a P&L history through the
-import-portfolio skill. The performance skills use it in place of a replay of
+The recorded daily P&L of every book the user reaches, one row a
+portfolio-day, portfolios in name order: the gross exposure, then each
+strategy's dollar P&L (one column `pnl` when the book has no split). Add a
+P&L history through the import-portfolio skill; leave a read-only book's
+rows as they are. The performance skills use it in place of a replay of
 today's holdings. At most 240 KB as saved (about 2,000 portfolio-days with
 four strategies). Read it with code (`history.load_pnl`).
 
@@ -237,97 +238,88 @@ four strategies). Read it with code (`history.load_pnl`).
 """
 
 
-def _pnl_books(rows: Rows) -> list[Any]:
-    rules = schema()
-    by_book: dict[str, dict[str, Any]] = {}
+def _pnl_book(name: str, rows: list[dict[str, Any]]) -> Any:
+    cols: dict[int, str] = {}
+    days: dict[Any, dict[str, Any]] = {}
     for row in rows:
-        book = by_book.setdefault(row["portfolio"], {"cols": {}, "days": {}})
-        book["cols"].setdefault(row["column_order"], row["strategy"])
-        day = book["days"].setdefault(row["pnl_date"], {"gross": None, "values": {}})
+        cols.setdefault(row["column_order"], row["strategy"])
+        day = days.setdefault(row["pnl_date"], {"gross": None, "values": {}})
         if row["gross_exposure"] is not None:
             day["gross"] = float(row["gross_exposure"])
         day["values"][row["strategy"]] = _num(row["pnl"])
-    out = []
-    for name, book in sorted(by_book.items()):
-        strategies = tuple(book["cols"][k] for k in sorted(book["cols"]))
-        out.append(
-            rules.PnlBook(
-                name,
-                strategies,
-                tuple(
-                    (d, v["gross"], tuple(v["values"].get(s) for s in strategies))
-                    for d, v in sorted(book["days"].items())
-                ),
-            )
-        )
-    return out
+    strategies = tuple(cols[k] for k in sorted(cols))
+    return schema().PnlBook(
+        name,
+        strategies,
+        tuple(
+            (d, v["gross"], tuple(v["values"].get(s) for s in strategies))
+            for d, v in sorted(days.items())
+        ),
+    )
 
 
-class PnlFile(ProfileFile[Rows, list[Any], list[Any] | None]):
+class PnlFile(BookFile):
     readme = _PNL_README
+    file = PNL_FILE
 
-    async def fetch(self, user_id: str, conn: Any = None) -> Rows:
-        return await _fetch(conn, _SELECT_PNL, user_id)
+    async def fetch_items(
+        self, conn: Any, books: dict[str, str]
+    ) -> dict[str, list[Any]]:
+        by_book: dict[str, list[dict[str, Any]]] = {}
+        for row in await funds.rows(conn, _SELECT_PNL, list(books)):
+            by_book.setdefault(books[row["book_id"]], []).append(row)
+        return {name: [_pnl_book(name, rows)] for name, rows in by_book.items()}
 
-    def render(self, rows: Rows) -> tuple[str, str]:
-        text = schema().pnl_text(_pnl_books(rows))
+    def render_items(
+        self, scope: funds.Scope, items: dict[str, list[Any]]
+    ) -> tuple[str, str]:
+        text = schema().pnl_text([b for name in sorted(items) for b in items[name]])
         return text, _version(text)
+
+    def key(self, item: Any) -> Any:
+        entry = item.to_entry()
+        return (entry["columns"], entry["rows"])
+
+    def label(self, name: str, item: Any) -> str:
+        if not item.rows:
+            return f"{name}: no days"
+        return (
+            f"{name}: {len(item.rows)} day(s), {item.rows[0][0]} to {item.rows[-1][0]}"
+        )
 
     async def parse(
         self, user_id: str, call: CallContext, content: str, served: str | None
-    ) -> list[Any]:
+    ) -> Parsed:
         rules = schema()
         try:
-            return rules.parse_pnl(parse_json(content, PNL_FILE), today=date.today())
+            books = rules.parse_pnl(parse_json(content, PNL_FILE), today=date.today())
         except rules.PortfolioValidationError as e:
             raise _refused(PNL_FILE, e) from None
+        return Parsed({b.name: [b] for b in books})
 
-    def plan(
-        self, call: CallContext, parsed: list[Any], rows: Rows
-    ) -> Plan[list[Any] | None]:
-        old = _pnl_books(rows)
-        # Kept in name order, so a rewrite in another order changes nothing.
-        if sorted(
-            (b.name, b.to_entry()["columns"], b.to_entry()["rows"]) for b in parsed
-        ) == sorted(
-            (b.name, b.to_entry()["columns"], b.to_entry()["rows"]) for b in old
-        ):
-            return Plan(None)
-        new_days = {(b.name, d) for b in parsed for d, _, _ in b.rows}
-        gone: list[str] = []
-        for b in old:
-            lost = [d for d, _, _ in b.rows if (b.name, d) not in new_days]
-            if lost:
-                gone.append(f"{b.name}: {len(lost)} day(s), {lost[0]} to {lost[-1]}")
-        return Plan(parsed, gone)
-
-    async def commit(
-        self, user_id: str, changes: list[Any] | None, conn: Any
-    ) -> str | None:
-        if changes is None:
-            return None
+    async def write_book(self, conn: Any, book_id: str, items: list[Any]) -> None:
         values = [
-            (user_id, b.name, d, s, i, v, gross)
-            for b in changes
+            (book_id, d, s, i, v, gross)
+            for b in items
             for d, gross, row in b.rows
             for i, (s, v) in enumerate(zip(b.strategies, row))
         ]
         async with conn.cursor() as cur:
             await cur.execute(
-                "DELETE FROM nyu_pnl_daily WHERE user_id = %s", (user_id,)
+                "DELETE FROM nyu_pnl_daily WHERE book_id = %s", (book_id,)
             )
             if values:
                 await cur.executemany(
                     """
                     INSERT INTO nyu_pnl_daily (
-                        user_id, portfolio, pnl_date, strategy, column_order, pnl, gross_exposure
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+                        book_id, pnl_date, strategy, column_order, pnl, gross_exposure
+                    ) VALUES (%s, %s, %s, %s, %s, %s)
                     """,
                     values,
                 )
-        parts = [
-            f"{b.name} {len(b.rows)} days ({b.rows[0][0]} to {b.rows[-1][0]})"
-            for b in changes
-            if b.rows
-        ]
-        return "saved daily P&L: " + ("; ".join(parts) or "none")
+
+    def report(self, changes: Changes) -> str:
+        parts = []
+        for name, books in changes.books.items():
+            parts += [self.label(name, b) for b in books] or [f"{name}: cleared"]
+        return "saved daily P&L: " + "; ".join(parts)

@@ -1,12 +1,11 @@
-"""The user's portfolios as ``.agents/user/profile/positions.json``.
+"""Every portfolio a person reaches as ``.agents/user/profile/positions.json``.
 
-The rows are ``nyu_positions``, and each portfolio's place in the fund
-hierarchy ``nyu_books``; the agent reads and writes them as one file,
-and every save is checked by the positions schema the refresh script reads
-them with (``positions.py`` in the risk-dashboard skill, loaded here by its
-path: only a skill's folder reaches the computer, so the schema lives there
-and the server borrows it). A save replaces the user's rows in one
-transaction.
+The rows are ``nyu_positions``, by book (``nyu_books``), and the books belong
+to funds people share (``funds.py``). Every save is checked by the positions
+schema the refresh script reads them with (``positions.py`` in the
+risk-dashboard skill, loaded here by its path: only a skill's folder reaches
+the computer, so the schema lives there and the server borrows it), then
+compared book by book (``book_files.py``).
 """
 
 from __future__ import annotations
@@ -18,16 +17,14 @@ from datetime import date
 from functools import lru_cache
 from pathlib import Path
 from types import MappingProxyType, ModuleType
-from typing import Any, NamedTuple
+from typing import Any
 
 from harness.agent.parts import CallContext
+from src.packs.nyu_risk import funds
+from src.packs.nyu_risk.book_files import BookFile, Changes, Parsed
 from src.server.pack_api.user_data import (
     DbJsonFile,
-    Plan,
-    ProfileFile,
-    Rows,
     UserDataValidationError,
-    fetch_rows,
     parse_json,
     render_payload,
     stamp_version,
@@ -41,25 +38,24 @@ _SCHEMA = (
 )
 
 _SELECT = """
-    SELECT portfolio, symbol, instrument_type, quantity, strike, expiry,
+    SELECT book_id::text, symbol, instrument_type, quantity, strike, expiry,
            option_right, underlying, multiplier, strategy, theme, proxy,
            mark_price, currency, duration, notes
     FROM nyu_positions
-    WHERE user_id = %s
+    WHERE book_id = ANY(%s::uuid[])
     ORDER BY position_order
-"""
-_SELECT_BOOKS = """
-    SELECT portfolio, fund, pm, benchmark, description
-    FROM nyu_books
-    WHERE user_id = %s
 """
 
 _README = """\
 ## positions.json
 
-The user's portfolios for the risk skills, kept in the database and private to
-them. Write it to import or change positions (the import-portfolio skill says
-how); the server checks every save and keeps nothing until all of it passes.
+Every portfolio (book) the user reaches: their own, and the books of the funds
+they belong to (see funds.json). A book marked `"access": "read"` is someone
+else's to change; leave it as it is. A new portfolio goes to the user's
+personal fund, or to the fund its `fund` names (made, with the user as admin,
+if no fund has that name). Write it to import or change positions (the
+import-portfolio skill says how); the server checks every save and keeps
+nothing until all of it passes.
 
 ```json
 {"portfolios": [{"name": "pm_equity", "fund": "stern_fund", "pm": "Alice Chen", "benchmark": "SPY", "positions": [
@@ -85,35 +81,18 @@ def schema() -> ModuleType:
     return module
 
 
-class Parsed(NamedTuple):
-    books: dict[str, list[Any]]
-    expired: list[str]
-    meta: dict[str, dict[str, str]]
+def _num(v: Any) -> float | None:
+    return None if v is None else float(v)
 
 
-class Stored(NamedTuple):
-    rows: Rows
-    meta: dict[str, dict[str, str]]
-
-
-def _meta(rows: Rows) -> dict[str, dict[str, str]]:
-    fields = schema().BOOK_FIELDS
-    return {
-        row["portfolio"]: {f: row[f] for f in fields if row[f]}
-        for row in rows
-        if any(row[f] for f in fields)
-    }
-
-
-def _position(row: dict[str, Any]) -> Any:
+def _position(name: str, row: dict[str, Any]) -> Any:
     """A stored row as the schema's position, unchecked: the save checked it."""
-    num = lambda v: None if v is None else float(v)  # noqa: E731
     return schema().Position(
-        portfolio=row["portfolio"],
+        portfolio=name,
         symbol=row["symbol"],
         instrument_type=row["instrument_type"],
         quantity=float(row["quantity"]),
-        strike=num(row["strike"]),
+        strike=_num(row["strike"]),
         expiry=row["expiry"],
         right=row["option_right"],
         underlying=row["underlying"],
@@ -121,40 +100,38 @@ def _position(row: dict[str, Any]) -> Any:
         strategy=row["strategy"],
         theme=row["theme"],
         proxy=row["proxy"],
-        mark_price=num(row["mark_price"]),
+        mark_price=_num(row["mark_price"]),
         currency=row["currency"],
         notes=row["notes"],
-        duration=num(row["duration"]),
+        duration=_num(row["duration"]),
     )
 
 
-def _books(rows: Rows) -> dict[str, list[Any]]:
-    books: dict[str, list[Any]] = {}
-    for row in rows:
-        books.setdefault(row["portfolio"], []).append(_position(row))
-    return books
-
-
-def _labels(books: dict[str, list[Any]]) -> set[str]:
-    return {f"{name}: {p.key}" for name, ps in books.items() for p in ps}
-
-
-class PositionsFile(ProfileFile[Stored, Parsed, Parsed | None]):
+class PositionsFile(BookFile):
     readme = _README
+    file = POSITIONS_FILE
+    meta_fields = ("pm", "benchmark", "description")
 
-    async def fetch(self, user_id: str, conn: Any = None) -> Stored:
-        if conn is None:
-            from src.server.pack_api.db import get_db_connection
+    async def fetch_items(
+        self, conn: Any, books: dict[str, str]
+    ) -> dict[str, list[Any]]:
+        out: dict[str, list[Any]] = {}
+        for row in await funds.rows(conn, _SELECT, list(books)):
+            name = books[row["book_id"]]
+            out.setdefault(name, []).append(_position(name, row))
+        return out
 
-            async with get_db_connection() as own:
-                return await self.fetch(user_id, own)
-        rows = await fetch_rows(conn, _SELECT, user_id)
-        books = await fetch_rows(conn, _SELECT_BOOKS, user_id)
-        return Stored(rows, _meta(books))
+    def render_items(
+        self, scope: funds.Scope, items: dict[str, list[Any]]
+    ) -> tuple[str, str]:
+        meta = {name: scope.books[name].meta() for name in items}
+        return render_payload(stamp_version(schema().book_payload(items, meta)))
 
-    def render(self, stored: Stored) -> tuple[str, str]:
-        payload = schema().book_payload(_books(stored.rows), stored.meta)
-        return render_payload(stamp_version(payload))
+    def key(self, item: Any) -> Any:
+        return item.to_row()
+
+    def label(self, name: str, item: Any) -> str:
+        return f"{name}: {item.key}"
 
     async def parse(
         self, user_id: str, call: CallContext, content: str, served: str | None
@@ -174,29 +151,12 @@ class PositionsFile(ProfileFile[Stored, Parsed, Parsed | None]):
                 hint=what,
                 problems=list(e.problems),
             ) from None
-        return Parsed(books, expired, rules.book_meta(payload))
+        return Parsed(books, rules.book_meta(payload), expired)
 
-    def plan(
-        self, call: CallContext, parsed: Parsed, stored: Stored
-    ) -> Plan[Parsed | None]:
-        rules = schema()
-        old = _books(stored.rows)
-        if rules.book_payload(parsed.books, parsed.meta) == rules.book_payload(
-            old, stored.meta
-        ):
-            return Plan(None)
-        gone = sorted(_labels(old) - _labels(parsed.books))
-        return Plan(parsed, gone)
-
-    async def commit(
-        self, user_id: str, changes: Parsed | None, conn: Any
-    ) -> str | None:
-        if changes is None:
-            return None
+    async def write_book(self, conn: Any, book_id: str, items: list[Any]) -> None:
         values = [
             (
-                user_id,
-                name,
+                book_id,
                 order,
                 p.symbol,
                 p.instrument_type,
@@ -214,52 +174,51 @@ class PositionsFile(ProfileFile[Stored, Parsed, Parsed | None]):
                 p.duration,
                 p.notes,
             )
-            for order, (name, p) in enumerate(
-                (name, p) for name, ps in changes.books.items() for p in ps
-            )
+            for order, p in enumerate(items)
         ]
         async with conn.cursor() as cur:
             await cur.execute(
-                "DELETE FROM nyu_positions WHERE user_id = %s", (user_id,)
+                "DELETE FROM nyu_positions WHERE book_id = %s", (book_id,)
             )
-            await cur.execute("DELETE FROM nyu_books WHERE user_id = %s", (user_id,))
-            fields = tuple(schema().BOOK_FIELDS)
-            books = [
-                (
-                    user_id,
-                    name,
-                    *(changes.meta.get(name, {}).get(f, "") for f in fields),
-                )
-                for name in changes.books
-                if name in changes.meta
-            ]
-            if books:
-                await cur.executemany(
-                    "INSERT INTO nyu_books (user_id, portfolio, fund, pm, benchmark, description)"
-                    " VALUES (%s, %s, %s, %s, %s, %s)",
-                    books,
-                )
             if values:
                 await cur.executemany(
                     """
                     INSERT INTO nyu_positions (
-                        user_id, portfolio, position_order, symbol, instrument_type,
+                        book_id, position_order, symbol, instrument_type,
                         quantity, strike, expiry, option_right, underlying, multiplier,
                         strategy, theme, proxy, mark_price, currency, duration, notes
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """,
                     values,
                 )
-        counts = ", ".join(f"{name} {len(ps)}" for name, ps in changes.books.items())
-        report = f"saved {len(values)} positions ({counts or 'none'})"
-        if changes.expired:
-            report += "; expired, which the refresh leaves out: " + "; ".join(
-                changes.expired
+
+    async def update_meta(self, conn: Any, book_id: str, meta: dict[str, str]) -> None:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                "UPDATE nyu_books SET pm = %s, benchmark = %s, description = %s WHERE book_id = %s",
+                (
+                    meta.get("pm", ""),
+                    meta.get("benchmark", ""),
+                    meta.get("description", ""),
+                    book_id,
+                ),
             )
+
+    def report(self, changes: Changes) -> str:
+        new = {b.name for b in changes.new}
+        parts = []
+        for name, items in changes.books.items():
+            tag = " (new)" if name in new else " (cleared)" if not items else ""
+            parts.append(f"{name} {len(items)}{tag}")
+        report = "saved positions: " + ", ".join(parts)
+        expired = [e for e in changes.notes if e.split(":", 1)[0] in changes.books]
+        if expired:
+            report += "; expired, which the refresh leaves out: " + "; ".join(expired)
         return report
 
 
 def _files() -> Mapping[str, DbJsonFile[Any, Any, Any]]:
+    from src.packs.nyu_risk.funds_file import FUNDS_FILE, FundsFile
     from src.packs.nyu_risk.history_files import (
         PNL_FILE,
         TRADES_FILE,
@@ -272,6 +231,7 @@ def _files() -> Mapping[str, DbJsonFile[Any, Any, Any]]:
             POSITIONS_FILE: PositionsFile(),
             TRADES_FILE: TradesFile(),
             PNL_FILE: PnlFile(),
+            FUNDS_FILE: FundsFile(),
         }
     )
 
@@ -284,9 +244,16 @@ class NyuRiskUserData:
         from src.server.pack_api.db import get_db_connection
 
         async with get_db_connection() as conn:
-            found = await fetch_rows(
+            found = await funds.rows(
                 conn,
-                "SELECT 1 AS held FROM nyu_positions WHERE user_id = %s LIMIT 1",
+                """
+                SELECT 1 FROM nyu_positions p
+                JOIN nyu_books b ON b.book_id = p.book_id
+                JOIN nyu_fund_members m ON m.fund_id = b.fund_id
+                WHERE m.user_id = %s AND (m.role <> 'pm' OR b.pm_user_id = %s)
+                LIMIT 1
+                """,
+                user_id,
                 user_id,
             )
         return bool(found)
