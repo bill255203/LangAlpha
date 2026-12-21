@@ -6,11 +6,24 @@ Every skill in this plugin follows these. They exist so the same question gets t
 
 - Every portfolio of the user is in `.agents/user/profile/positions.json`: rows in the server's database, private to the user, the same in every workspace. Write it only through the import-portfolio skill; the server checks every save against `scripts/positions.py` and keeps nothing until all of it passes.
 - Positions come only from this file. Never from the built-in holdings (`portfolio.json`, `<la-portfolio>`, `portfolio.holdings`), which have no options terms or strategy tags.
-- Empty: import first (`.agents/skills/import-portfolio/SKILL.md`), from the user's file or the examples.
+- Empty: import first (`.agents/skills/import-portfolio/SKILL.md`), from the user's file, the examples or the simulated fund.
+
+## The fund hierarchy
+
+Fund, then PM, then the positions' `strategy` tags. A portfolio places itself with optional `fund`, `pm`, `benchmark` (a Yahoo symbol; `SPY` when absent) and `description` beside its `name`. Group by `fund` and `pm` when the user asks about a fund or a PM; a portfolio without them stands alone.
+
+## Trades and daily P&L
+
+Two more files of the profile folder, written only through import-portfolio and checked by `scripts/history.py`:
+
+- `trades.json`: one trade a line, quantity signed (buy +, sell -), at its price, with `fees`. A record, not the book: `positions.json` stays what is held. Use it for what was traded since a date, holding periods, entries and exits.
+- `pnl.json`: recorded daily P&L, one row a portfolio-day: `gross_exposure`, then one dollar column per strategy (or `pnl`). The book's P&L is the sum of its columns. Performance figures use it when it covers the period, else a replay of today's holdings, labelled hypothetical.
+
+Read both with code, never whole into the conversation (each up to 240 KB): `sys.path.insert(0, "dashboard")`, `import history`, then `history.load_trades()` and `history.load_pnl()` (each `PnlBook` has `strategies` and `rows` of `(date, gross, values)`).
 
 ## Position fields
 
-`{"portfolios": [{"name": ..., "positions": [{field: value, ...}]}]}`. A portfolio's `name` is lower-case `a-z 0-9 _ -`; `total` is reserved. Leave out a field that does not apply.
+`{"portfolios": [{"name": ..., "fund": ..., "pm": ..., "positions": [{field: value, ...}]}]}`. A portfolio's `name` is lower-case `a-z 0-9 _ -`; `total` is reserved. Leave out a field that does not apply.
 
 | Field | Rule |
 |---|---|

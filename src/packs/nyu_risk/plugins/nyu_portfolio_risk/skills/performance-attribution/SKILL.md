@@ -13,7 +13,7 @@ Read `.agents/skills/risk-dashboard/references/conventions.md` first.
 
 Say in the first line which one you used.
 
-1. **Recorded P&L**, when the user gives it: a daily P&L history they attach or keep in this workspace's `pnl/<portfolio>.csv`, with a date and a dollar P&L per day (optionally a strategy). Use it as written.
+1. **Recorded P&L**, when the user keeps it: `.agents/user/profile/pnl.json`, read with `history.load_pnl()` (conventions, "Trades and daily P&L"): per portfolio-day a gross exposure and a dollar P&L per strategy. Use it as written; daily return = the day's P&L over the previous day's gross. A P&L history the user attaches instead goes in through import-portfolio first. `trades.json` adds per-trade hit rate and holding periods (entry to exit per symbol).
 2. **Replayed P&L** otherwise: today's holdings over the past year of daily returns, as `refresh.py` replays them for VaR (import it as `scenario-regime` shows; options revalued at today's IV). This is what the current book would have made, not what the PM made; it carries no trading. Label it "replayed, hypothetical".
 
 ## Compute, in one `execute_code` call
@@ -23,7 +23,8 @@ Say in the first line which one you used.
 - **quantstats** on the daily return series: `qs.stats.cagr`, `sharpe`, `sortino`, `volatility`, `max_drawdown`, `qs.stats.drawdown_details(qs.stats.to_drawdown_series(returns))` (the five worst: start, trough, recovery, depth, days), `win_rate`, `payoff_ratio`, `profit_factor`, `qs.stats.greeks(returns, benchmark)` for alpha and beta. Pass `rf` as the daily rate.
 - **Hit rate and payoff** per position and per strategy: share of days with positive P&L, and average win over average loss.
 - **Dollar vs risk-normalised**: each position's and strategy's total P&L, and the same divided by its average daily P&L volatility (P&L per unit of risk) and by its share of the book's VaR. A big dollar winner with a worse risk-normalised rank is the finding.
-- **Beta / residual split**: for each position, regress its daily return on SPY's over the period; beta P&L = beta × SPY return × exposure, residual = P&L − beta P&L. Sum by strategy, by theme and for the book. Report the residual's t-stat (mean over standard error); under 2 is indistinguishable from noise.
+- **Beta / residual split**: replayed P&L: for each position, regress its daily return on SPY's over the period; beta P&L = beta × SPY return × exposure, residual = P&L − beta P&L; sum by strategy, by theme and for the book. Recorded P&L: regress each strategy's daily P&L on SPY's return times the book's previous-day gross; the fitted part is beta P&L. Report the residual's t-stat (mean over standard error); under 2 is indistinguishable from noise.
+- **By PM and fund**, when portfolios carry `pm` and `fund`: the same table one level up.
 
 Print only what the write-up needs.
 

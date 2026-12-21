@@ -1,6 +1,7 @@
 """The user's portfolios as ``.agents/user/profile/positions.json``.
 
-The rows are ``nyu_positions``; the agent reads and writes them as one file,
+The rows are ``nyu_positions``, and each portfolio's place in the fund
+hierarchy ``nyu_books``; the agent reads and writes them as one file,
 and every save is checked by the positions schema the refresh script reads
 them with (``positions.py`` in the risk-dashboard skill, loaded here by its
 path: only a skill's folder reaches the computer, so the schema lives there
@@ -47,6 +48,11 @@ _SELECT = """
     WHERE user_id = %s
     ORDER BY position_order
 """
+_SELECT_BOOKS = """
+    SELECT portfolio, fund, pm, benchmark, description
+    FROM nyu_books
+    WHERE user_id = %s
+"""
 
 _README = """\
 ## positions.json
@@ -56,7 +62,7 @@ them. Write it to import or change positions (the import-portfolio skill says
 how); the server checks every save and keeps nothing until all of it passes.
 
 ```json
-{"portfolios": [{"name": "pm_equity", "positions": [
+{"portfolios": [{"name": "pm_equity", "fund": "stern_fund", "pm": "Alice Chen", "benchmark": "SPY", "positions": [
   {"symbol": "NVDA", "instrument_type": "equity", "quantity": 9000, "strategy": "core_long", "theme": "ai_semis"},
   {"symbol": "SPY 270319P700", "instrument_type": "option", "quantity": -50, "strike": 700, "expiry": "2027-03-19", "right": "P", "underlying": "SPY"}
 ]}]}
@@ -82,6 +88,21 @@ def schema() -> ModuleType:
 class Parsed(NamedTuple):
     books: dict[str, list[Any]]
     expired: list[str]
+    meta: dict[str, dict[str, str]]
+
+
+class Stored(NamedTuple):
+    rows: Rows
+    meta: dict[str, dict[str, str]]
+
+
+def _meta(rows: Rows) -> dict[str, dict[str, str]]:
+    fields = schema().BOOK_FIELDS
+    return {
+        row["portfolio"]: {f: row[f] for f in fields if row[f]}
+        for row in rows
+        if any(row[f] for f in fields)
+    }
 
 
 def _position(row: dict[str, Any]) -> Any:
@@ -118,19 +139,22 @@ def _labels(books: dict[str, list[Any]]) -> set[str]:
     return {f"{name}: {p.key}" for name, ps in books.items() for p in ps}
 
 
-class PositionsFile(ProfileFile[Rows, Parsed, Parsed | None]):
+class PositionsFile(ProfileFile[Stored, Parsed, Parsed | None]):
     readme = _README
 
-    async def fetch(self, user_id: str, conn: Any = None) -> Rows:
+    async def fetch(self, user_id: str, conn: Any = None) -> Stored:
         if conn is None:
             from src.server.pack_api.db import get_db_connection
 
             async with get_db_connection() as own:
-                return await fetch_rows(own, _SELECT, user_id)
-        return await fetch_rows(conn, _SELECT, user_id)
+                return await self.fetch(user_id, own)
+        rows = await fetch_rows(conn, _SELECT, user_id)
+        books = await fetch_rows(conn, _SELECT_BOOKS, user_id)
+        return Stored(rows, _meta(books))
 
-    def render(self, rows: Rows) -> tuple[str, str]:
-        return render_payload(stamp_version(schema().book_payload(_books(rows))))
+    def render(self, stored: Stored) -> tuple[str, str]:
+        payload = schema().book_payload(_books(stored.rows), stored.meta)
+        return render_payload(stamp_version(payload))
 
     async def parse(
         self, user_id: str, call: CallContext, content: str, served: str | None
@@ -150,14 +174,16 @@ class PositionsFile(ProfileFile[Rows, Parsed, Parsed | None]):
                 hint=what,
                 problems=list(e.problems),
             ) from None
-        return Parsed(books, expired)
+        return Parsed(books, expired, rules.book_meta(payload))
 
     def plan(
-        self, call: CallContext, parsed: Parsed, rows: Rows
+        self, call: CallContext, parsed: Parsed, stored: Stored
     ) -> Plan[Parsed | None]:
         rules = schema()
-        old = _books(rows)
-        if rules.book_payload(parsed.books) == rules.book_payload(old):
+        old = _books(stored.rows)
+        if rules.book_payload(parsed.books, parsed.meta) == rules.book_payload(
+            old, stored.meta
+        ):
             return Plan(None)
         gone = sorted(_labels(old) - _labels(parsed.books))
         return Plan(parsed, gone)
@@ -196,6 +222,23 @@ class PositionsFile(ProfileFile[Rows, Parsed, Parsed | None]):
             await cur.execute(
                 "DELETE FROM nyu_positions WHERE user_id = %s", (user_id,)
             )
+            await cur.execute("DELETE FROM nyu_books WHERE user_id = %s", (user_id,))
+            fields = tuple(schema().BOOK_FIELDS)
+            books = [
+                (
+                    user_id,
+                    name,
+                    *(changes.meta.get(name, {}).get(f, "") for f in fields),
+                )
+                for name in changes.books
+                if name in changes.meta
+            ]
+            if books:
+                await cur.executemany(
+                    "INSERT INTO nyu_books (user_id, portfolio, fund, pm, benchmark, description)"
+                    " VALUES (%s, %s, %s, %s, %s, %s)",
+                    books,
+                )
             if values:
                 await cur.executemany(
                     """
@@ -216,9 +259,24 @@ class PositionsFile(ProfileFile[Rows, Parsed, Parsed | None]):
         return report
 
 
-FILES: Mapping[str, DbJsonFile[Any, Any, Any]] = MappingProxyType(
-    {POSITIONS_FILE: PositionsFile()}
-)
+def _files() -> Mapping[str, DbJsonFile[Any, Any, Any]]:
+    from src.packs.nyu_risk.history_files import (
+        PNL_FILE,
+        TRADES_FILE,
+        PnlFile,
+        TradesFile,
+    )
+
+    return MappingProxyType(
+        {
+            POSITIONS_FILE: PositionsFile(),
+            TRADES_FILE: TradesFile(),
+            PNL_FILE: PnlFile(),
+        }
+    )
+
+
+FILES: Mapping[str, DbJsonFile[Any, Any, Any]] = _files()
 
 
 class NyuRiskUserData:

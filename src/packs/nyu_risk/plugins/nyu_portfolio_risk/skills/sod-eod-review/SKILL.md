@@ -14,6 +14,7 @@ Read `.agents/skills/risk-dashboard/references/conventions.md` for the parameter
 - Read `dashboard/data/total.json` and each `dashboard/data/<portfolio>.json`.
 - Missing, or `as_of` older than the last US close (start of day) or than today's close (end of day): run the refresh first, as the `risk-dashboard` skill says (ExecuteCode, `runpy.run_path("dashboard/refresh.py", run_name="__main__")`). If it fails, report what failed and stop; don't compute your own figures.
 - Earlier reviews are in `reviews/<YYYY-MM-DD>-<sod|eod>.json` in this workspace. Compare with the latest one for the change since.
+- Trades and recorded P&L, when the user keeps them (`history.load_trades()`, `history.load_pnl()`, as conventions says): the trades since the last review, and the recorded P&L for the day beside the dashboard's `pnl_1d`. A gap between them larger than 10% of the day's move is worth a line (trades, fees, a price the refresh lacks).
 
 Report, per portfolio and for the total:
 
@@ -45,7 +46,7 @@ Two or three, each tied to a number above: "SPY puts are 60% of the hedge's delt
 
 ## Write it
 
-- Headline: one sentence with the total P&L and the biggest driver.
+- Headline: one sentence with the total P&L and the biggest driver. With a hierarchy, lead with the fund, then a line per PM.
 - A small table per portfolio: P&L, gross, net, VaR (prov.), worst stress.
 - Events, then suggestions. About 300 words.
 - Save the figures you reported, with `as_of`, to `reviews/<YYYY-MM-DD>-<sod|eod>.json` so the next review can show the change.

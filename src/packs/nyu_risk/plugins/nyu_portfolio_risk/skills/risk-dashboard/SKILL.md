@@ -19,7 +19,7 @@ Read `references/conventions.md` first: where positions live, their fields and t
 
 1. **Portfolios.** Read `.agents/user/profile/positions.json`. No portfolios yet: follow `.agents/skills/import-portfolio/SKILL.md` first (the user's file, or the examples). Never read the built-in holdings.
 2. **Folder**, in this workspace, as `dashboard-page` lays it out (read `.agents/skills/dashboard-page/SKILL.md` before writing the page):
-   - `dashboard/refresh.py` and `dashboard/positions.py`: copy both from this skill's `scripts/` unchanged (`positions.py` is the positions schema the server checks saves with).
+   - `dashboard/refresh.py`, `dashboard/positions.py` and `dashboard/history.py`: copy all three from this skill's `scripts/` unchanged (the last two are the schemas the server checks saves with; the other skills import `history.py` to read trades and P&L).
    - `dashboard/kit.js`: copy `.agents/skills/dashboard-page/references/kit.js`.
    - `dashboard/index.html`: copy `assets/index.html` from this skill, then adapt it to what the user asked.
 3. **Run it** with ExecuteCode, not Bash (Bash cannot import the data tools):

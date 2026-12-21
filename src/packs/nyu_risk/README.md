@@ -4,15 +4,17 @@ Portfolio risk for PMs and risk managers, as one pack:
 
 - the `nyu-portfolio-risk` bundle in `plugins/` here: six skills, the refresh script and positions schema, a dashboard page and example portfolios;
 - the agent part that registers the skills;
-- each user's positions in the `nyu_positions` table (its own chain, `migrations/versions`), shown to the agent as `.agents/user/profile/positions.json` (`positions_file.py`). A save is checked by `skills/risk-dashboard/scripts/positions.py`, the same schema `refresh.py` reads with, which the server loads by its path because only a skill's folder reaches the computer.
+- each user's positions in the `nyu_positions` table and each portfolio's place in the fund hierarchy (fund, PM) in `nyu_books` (its own chain, `migrations/versions`), shown to the agent as `.agents/user/profile/positions.json` (`positions_file.py`). A save is checked by `skills/risk-dashboard/scripts/positions.py`, the same schema `refresh.py` reads with, which the server loads by its path because only a skill's folder reaches the computer;
+- each user's trades and daily P&L by strategy in `nyu_trades` and `nyu_pnl_daily`, shown as `trades.json` and `pnl.json` (`history_files.py`, checked by `skills/risk-dashboard/scripts/history.py`). They pass the computer's file mount, which holds 256 KB a file, so each is capped at 240 KB as saved (about two years of a few books); a longer history needs another channel than the profile folder;
+- `skills/import-portfolio/scripts/simulate.py`, a simulated four-PM fund whose trades end at today's positions and whose daily P&L is what they made at real closes.
 
-No MCP server and no routes; the quant packages are in the base sandbox image (`DEFAULT_DEPENDENCIES`, `Dockerfile.sandbox`). Positions get in through the `import-portfolio` skill (any file the user attaches, or the examples).
+No MCP server and no routes; the quant packages are in the base sandbox image (`DEFAULT_DEPENDENCIES`, `Dockerfile.sandbox`). Positions, trades and P&L get in through the `import-portfolio` skill (any file the user attaches, the examples or the simulated fund).
 
 ## What you can ask
 
 | Skill | Example questions |
 |---|---|
-| `import-portfolio` | "Here are my holdings" (attach a CSV, Excel, PDF or screenshot); "change AAPL to 2,000 shares"; "delete pm_macro" |
+| `import-portfolio` | "Here are my holdings" (attach a CSV, Excel, PDF or screenshot); "here is my trade blotter / P&L history"; "load the simulated fund"; "change AAPL to 2,000 shares"; "delete pm_macro" |
 | `risk-dashboard` | "Build / refresh my risk page"; "refresh it every day after the close"; "use 95% VaR" |
 | `sod-eod-review` | "Start-of-day risk check"; "end-of-day review: what needs attention?" (limit breaches, biggest P&L movers, data gaps) |
 | `scenario-regime` | "What if 2008 happened again?"; "rates +100bp"; "oil +30%"; "are we in a high-volatility regime?" |

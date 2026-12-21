@@ -6,9 +6,11 @@ path), and ``refresh.py`` reads the file through them, so a position the server
 kept is one the refresh can price. Standard library only: the server imports
 it without the sandbox's packages.
 
-The file holds every portfolio of the user::
+The file holds every portfolio of the user, each optionally placed in the
+fund hierarchy (fund, then PM, then the positions' ``strategy`` tags)::
 
-    {"portfolios": [{"name": "pm_equity", "positions": [{"symbol": "NVDA", ...}]}]}
+    {"portfolios": [{"name": "pm_equity", "fund": "stern_fund", "pm": "Alice Chen",
+                     "benchmark": "SPY", "positions": [{"symbol": "NVDA", ...}]}]}
 """
 
 from __future__ import annotations
@@ -47,6 +49,9 @@ NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 #: Bounds on one user's file, so a save stays one quick statement.
 MAX_PORTFOLIOS = 50
 MAX_POSITIONS = 2000
+#: What a portfolio may say of itself besides its positions, with each one's
+#: longest value. ``fund`` and ``pm`` place it in the hierarchy.
+BOOK_FIELDS = {"fund": 64, "pm": 100, "benchmark": 20, "description": 500}
 _TEXT_MAX = {
     "symbol": 50,
     "underlying": 50,
@@ -323,14 +328,21 @@ def parse_book(
         if not isinstance(entry, dict):
             problems.append((at, 'each portfolio is {"name": ..., "positions": [...]}'))
             continue
-        unknown = sorted(set(entry) - {"name", "positions"})
+        unknown = sorted(set(entry) - {"name", "positions", *BOOK_FIELDS})
         if unknown:
             problems.append(
                 (
                     at,
-                    f"unknown key(s) {', '.join(unknown)}; a portfolio holds name and positions",
+                    f"unknown key(s) {', '.join(unknown)}; a portfolio holds name, "
+                    f"positions and optionally {', '.join(BOOK_FIELDS)}",
                 )
             )
+        for field, limit in BOOK_FIELDS.items():
+            value = entry.get(field)
+            if value is not None and not isinstance(value, str):
+                problems.append((f"{at}.{field}", "must be text"))
+            elif value and len(value.strip()) > limit:
+                problems.append((f"{at}.{field}", f"longer than {limit} characters"))
         name = _text(entry.get("name")).lower()
         # A bad name is reported and its positions still checked, so one
         # retry fixes everything; only a good name's portfolio is kept.
@@ -386,11 +398,32 @@ def parse_book(
     return books, expired
 
 
-def book_payload(books: dict[str, list[Position]]) -> dict[str, Any]:
+def book_meta(payload: dict[str, Any]) -> dict[str, dict[str, str]]:
+    """What each portfolio says of itself, from a file ``parse_book`` passed:
+    {name: {field: value}}, empty fields left out."""
+    meta: dict[str, dict[str, str]] = {}
+    for entry in payload["portfolios"]:
+        name = _text(entry.get("name")).lower()
+        fields = {
+            f: entry[f].strip() for f in BOOK_FIELDS if (entry.get(f) or "").strip()
+        }
+        if fields:
+            meta[name] = fields
+    return meta
+
+
+def book_payload(
+    books: dict[str, list[Position]], meta: dict[str, dict[str, str]] | None = None
+) -> dict[str, Any]:
     """Portfolios as the file holds them."""
+    meta = meta or {}
     return {
         "portfolios": [
-            {"name": name, "positions": [p.to_row() for p in positions]}
+            {
+                "name": name,
+                **{f: meta[name][f] for f in BOOK_FIELDS if f in meta.get(name, {})},
+                "positions": [p.to_row() for p in positions],
+            }
             for name, positions in books.items()
         ]
     }
@@ -405,3 +438,10 @@ def load_book(
     except json.JSONDecodeError as e:
         raise PortfolioValidationError([(str(path), f"not valid JSON: {e}")]) from None
     return parse_book(payload, today=today)
+
+
+def load_meta(path: Path) -> dict[str, dict[str, str]]:
+    """Each portfolio's fund, PM, benchmark and description from ``positions.json``."""
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    parse_book(payload, keep_expired=True)
+    return book_meta(payload)

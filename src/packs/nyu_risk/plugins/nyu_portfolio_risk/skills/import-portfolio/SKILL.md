@@ -1,6 +1,6 @@
 ---
 name: import-portfolio
-description: "Import or change the user's portfolios for the risk skills: turn any holdings file they attach (broker CSV or Excel export, PDF statement, screenshot) into positions saved privately in their profile, load the example portfolios, or edit, rename or remove positions and portfolios. Use when the user attaches a holdings file, even with no message. Triggers on import portfolio, upload my positions, here are my holdings, update my book, load the example portfolios, add, cut or close a position, remove a portfolio."
+description: "Import or change the user's portfolios for the risk skills: turn any holdings file they attach (broker CSV or Excel export, PDF statement, screenshot) into positions saved privately in their profile, import a trade blotter or daily P&L history, load the example portfolios or a simulated four-PM fund with two years of trades and P&L, or edit, rename or remove positions and portfolios. Use when the user attaches a holdings, trades or P&L file, even with no message. Triggers on import portfolio, upload my positions, here are my holdings, here are my trades, P&L history, update my book, load the example portfolios, simulated fund, demo data, add, cut or close a position, remove a portfolio."
 ---
 
 # Import portfolio
@@ -35,9 +35,25 @@ Read `.agents/skills/risk-dashboard/references/conventions.md` first: every fiel
 6. **Write** the whole file with the Write tool: the other portfolios as they were, this one new or replaced. The server checks every position and saves nothing until all pass; a refusal lists every problem. Fix them from the source or ask the user; never drop a line to get past one.
 7. **Refresh.** If `dashboard/refresh.py` exists, run it (risk-dashboard, step 3) and report the new totals; otherwise offer to build the dashboard.
 
+## Trades and P&L history
+
+A trade blotter or a daily P&L history goes to `trades.json` or `pnl.json` (shapes in conventions, "Trades and daily P&L"). Read the file with code, map columns by meaning (trade date, side or signed quantity, price, fees; date, P&L, strategy), confirm the counts and date range with the user, then write the whole file with code, keeping the other portfolios' rows. The server checks every save and refuses one over 240 KB: keep the most recent history and say what was left out. Never derive trades or P&L the user did not give.
+
+## Simulated fund
+
+For teaching and demos: four PMs of one fund (`pm_equity`, `pm_macro`, `pm_vol`, `pm_quant`), each with today's positions, the trades that built them over two years and the daily P&L those trades made at real closes. Confirm first, naming the four portfolios and that each replaces one of the same name. Then run this skill's `scripts/simulate.py` in ExecuteCode (it reads the risk-dashboard scripts from `dashboard/` or the installed skill, and needs market data access; about a minute):
+
+```python
+import runpy, sys
+sys.argv = ["simulate.py", "--write-profile"]
+runpy.run_path(".agents/skills/import-portfolio/scripts/simulate.py", run_name="__main__")
+```
+
+It merges with the user's own portfolios, runs the server's checks first, and prints each book's counts and P&L. Say the data is made up, priced at real market prices, and offer to refresh the dashboard.
+
 ## Other changes
 
-- **Examples:** add the portfolios of this skill's `examples/positions.json` (`pm_equity`: US equities, options, cash; `pm_macro`: futures, bonds, gold, index options) to the file, and say they are made-up positions priced at real market prices. If the user already has one by that name, ask before replacing it.
+- **Examples** (positions only, no history): add the portfolios of this skill's `examples/positions.json` (`pm_equity`: US equities, options, cash; `pm_macro`: futures, bonds, gold, index options) to the file, and say they are made-up positions priced at real market prices. If the user already has one by that name, ask before replacing it.
 - **Edit** ("cut TSLA to 500", "close the SPY puts", "move NVDA to ai_semis"): Edit the file in place and say what changed.
 - **Remove or rename a portfolio:** confirm first, naming the portfolio and its position count.
 - An option past its expiry may stay in the file; the refresh leaves it out and says so. Offer to remove it.

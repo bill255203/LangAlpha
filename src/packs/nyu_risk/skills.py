@@ -26,7 +26,7 @@ SKILLS: tuple[PlacedSkill, ...] = (
         SkillDefinition(
             name="import-portfolio",
             description=(
-                "Import or change the user's portfolios for the risk skills: turn any holdings file they attach (broker CSV or Excel export, PDF statement, screenshot) into positions saved privately in their profile, load the example portfolios, or edit, rename or remove positions and portfolios. Use when the user attaches a holdings file, even with no message. Triggers on import portfolio, upload my positions, here are my holdings, update my book, load the example portfolios, add, cut or close a position, remove a portfolio."
+                "Import or change the user's portfolios for the risk skills: turn any holdings file they attach (broker CSV or Excel export, PDF statement, screenshot) into positions saved privately in their profile, import a trade blotter or daily P&L history, load the example portfolios or a simulated four-PM fund with two years of trades and P&L, or edit, rename or remove positions and portfolios. Use when the user attaches a holdings, trades or P&L file, even with no message. Triggers on import portfolio, upload my positions, here are my holdings, here are my trades, P&L history, update my book, load the example portfolios, simulated fund, demo data, add, cut or close a position, remove a portfolio."
             ),
             skill_md_path="skills/import-portfolio/SKILL.md",
             command="import-portfolio",

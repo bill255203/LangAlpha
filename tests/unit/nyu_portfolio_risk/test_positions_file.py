@@ -55,16 +55,22 @@ async def test_render_and_save_round_trip():
         _row("macro", 2, "USD CASH", "cash", 1000, mark_price=1),
     ]
     file = pf.PositionsFile()
-    content, version = file.render(rows)
+    stored = pf.Stored(rows, {"pm": {"fund": "stern_fund", "pm": "Alice Chen"}})
+    content, version = file.render(stored)
     payload = json.loads(content)
     assert [p["name"] for p in payload["portfolios"]] == ["pm", "macro"]
+    assert payload["portfolios"][0]["pm"] == "Alice Chen"
+    assert "fund" not in payload["portfolios"][1]
     assert payload["portfolios"][0]["positions"][1]["expiry"] == "2027-03-19"
     parsed = await _parse(content)
     # Writing back what was read changes nothing.
-    assert not file.plan(None, parsed, rows)
+    assert not file.plan(None, parsed, stored)
+    # A changed PM is a change.
+    payload["portfolios"][0]["pm"] = "Ben Okafor"
+    assert file.plan(None, await _parse(json.dumps(payload)), stored)
     # Dropping a position names it, so a partial read cannot delete it unseen.
     payload["portfolios"][0]["positions"].pop(0)
-    plan = file.plan(None, await _parse(json.dumps(payload)), rows)
+    plan = file.plan(None, await _parse(json.dumps(payload)), stored)
     assert plan and plan.deletes == ["pm: AAPL"]
 
 
@@ -98,6 +104,7 @@ async def test_the_examples_save_as_written():
     report = await pf.PositionsFile().commit("u1", parsed, Conn())
     assert report.startswith("saved 54 positions (pm_equity 28, pm_macro 26)")
     assert cur.calls[0][0] == "execute" and "DELETE FROM nyu_positions" in cur.calls[0][1]
-    values = cur.calls[1][2]
+    assert "DELETE FROM nyu_books" in cur.calls[1][1]
+    values = next(c[2] for c in cur.calls if c[0] == "executemany" and "nyu_positions" in c[1])
     assert [v[2] for v in values] == list(range(54)), "position_order keeps the file's order"
     assert all(v[0] == "u1" for v in values)

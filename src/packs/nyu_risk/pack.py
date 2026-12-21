@@ -1,6 +1,7 @@
 """What NYU portfolio risk adds: the skills of its own plugins/nyu_portfolio_risk
-bundle, and each user's portfolios, kept in ``nyu_positions`` and shown to the
-agent as ``.agents/user/profile/positions.json``.
+bundle, and each user's portfolios, trades and daily P&L, kept in its own
+tables and shown to the agent as ``positions.json``, ``trades.json`` and
+``pnl.json`` in ``.agents/user/profile/``.
 
 Its numbers come from a script the skills copy into the workspace, and the
 sandbox packages it imports are in the base image
@@ -28,10 +29,9 @@ PACK = Pack(
     agent=AGENT,
     server=ServerPart(
         user_data=_user_data,
-        # ``positions_file.POSITIONS_FILE``, spelled out so the pack loads
-        # without it.
-        profile_files=("positions.json",),
+        # ``positions_file.FILES``, spelled out so the pack loads without it.
+        profile_files=("positions.json", "trades.json", "pnl.json"),
         # Created by its own chain, ``migrations/versions``.
-        tables=("nyu_positions",),
+        tables=("nyu_positions", "nyu_books", "nyu_trades", "nyu_pnl_daily"),
     ),
 )
