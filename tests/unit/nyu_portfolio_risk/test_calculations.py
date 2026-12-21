@@ -254,22 +254,28 @@ def test_missing_price_is_a_gap_not_a_guess(rf):
 
 def test_run_writes_every_file(rf, tmp_path, monkeypatch):
     closes, windows = _market(rf)
-    folder = tmp_path / "portfolios"
-    folder.mkdir()
-    header = (
-        "symbol,instrument_type,quantity,strike,expiry,right,underlying,multiplier,"
-        "strategy,theme,proxy,mark_price,currency,notes"
-    )
-    (folder / "alpha.csv").write_text(header + "\nAAA,equity,10,,,,,,s1,t1,,,USD,\n")
-    (folder / "beta.csv").write_text(header + "\nAAA,equity,5,,,,,,s2,t1,,,USD,\nBBB,equity,-3,,,,,,s2,t2,,,USD,\n")
+    source = tmp_path / "positions.json"
+    source.write_text(json.dumps({"portfolios": [
+        {"name": "alpha", "positions": [
+            {"symbol": "AAA", "instrument_type": "equity", "quantity": 10, "strategy": "s1", "theme": "t1"},
+            {"symbol": "AAA 2026-01-16 100C", "instrument_type": "option", "quantity": 1, "strike": 100,
+             "expiry": "2026-01-16", "right": "C", "underlying": "AAA"},
+        ]},
+        {"name": "beta", "positions": [
+            {"symbol": "AAA", "instrument_type": "equity", "quantity": 5, "strategy": "s2", "theme": "t1"},
+            {"symbol": "BBB", "instrument_type": "equity", "quantity": -3, "strategy": "s2", "theme": "t2"},
+        ]},
+    ]}))
     monkeypatch.setattr(rf, "fetch_market_data", lambda positions, today=None: rf.MarketData(
         as_of=AS_OF, closes=closes, windows=windows, risk_free=0.04))
     out = tmp_path / "data"
-    rf.run(folder, out, today=AS_OF)
+    rf.run(source, out, today=AS_OF)
     names = sorted(p.name for p in out.iterdir())
     assert names == ["alpha.json", "beta.json", "risk.json", "total.json"]
     risk = json.loads((out / "risk.json").read_text())
     assert risk["portfolios"] == ["alpha", "beta"] and "as_of" in risk
+    # The expired call is kept in the file and left out of the numbers.
+    assert risk["expired"] == ["alpha: AAA 2026-01-16 100C expired"]
     total = json.loads((out / "total.json").read_text())
     aaa = next(h for h in total["holdings"] if h["key"] == "AAA")
     assert aaa["quantity"] == 15 and aaa["strategy"] == "multiple"

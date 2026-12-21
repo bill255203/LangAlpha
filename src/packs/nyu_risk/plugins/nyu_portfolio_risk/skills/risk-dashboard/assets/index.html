@@ -44,6 +44,7 @@
     <la-card heading="Stress scenarios (provisional)" span="2"><table id="stress"></table></la-card>
     <la-card heading="Data gaps"><table id="gaps"></table></la-card>
   </la-grid>
+  <p class="muted">To change positions, attach your holdings file (CSV, Excel, PDF or a screenshot) in the chat, or type /import-portfolio.</p>
 
   <script>
     // All numbers come from data/risk.json, written by refresh.py. The page
@@ -125,8 +126,10 @@
       });
 
       var gp = head(document.getElementById('gaps'), [['Position'], ['Issue']]);
-      if (!book.gaps.length) { var tr0 = gp.insertRow(); cell(tr0, 'None'); cell(tr0, ''); }
+      var expired = (data.expired || []).filter(function (x) { return name === 'total' || x.indexOf(name + ':') === 0; });
+      if (!book.gaps.length && !expired.length) { var tr0 = gp.insertRow(); cell(tr0, 'None'); cell(tr0, ''); }
       book.gaps.forEach(function (x) { var tr = gp.insertRow(); cell(tr, x.symbol); cell(tr, x.issue); });
+      expired.forEach(function (x) { var tr = gp.insertRow(); cell(tr, x.split(': ').slice(1).join(': ')); cell(tr, 'expired option, left out'); });
     }
 
     fetch('data/risk.json')

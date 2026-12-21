@@ -1,16 +1,18 @@
-"""Portfolio risk refresh: read every portfolio CSV, price it, write the risk JSON.
+"""Portfolio risk refresh: read the user's positions, price them, write the risk JSON.
 
+The positions are ``.agents/user/profile/positions.json`` (the server's
+database, shown as a file; ``positions.py`` beside this script is its schema).
 Run with ExecuteCode, which can import the data tools (``tools.*``):
 
     import runpy; runpy.run_path("dashboard/refresh.py", run_name="__main__")
 
 Outside the sandbox it falls back to the ``yfinance`` package:
 
-    python refresh.py --portfolios path/to/portfolios --out path/to/dashboard/data
+    python refresh.py --positions path/to/positions.json --out path/to/dashboard/data
 
-Writes ``<out>/<portfolio>.json`` for each CSV, ``<out>/total.json`` for all
-of them together, and ``<out>/risk.json`` (every portfolio and the total in one
-file, which the dashboard page reads). Each carries ``as_of``.
+Writes ``<out>/<portfolio>.json`` for each portfolio, ``<out>/total.json`` for
+all of them together, and ``<out>/risk.json`` (every portfolio and the total in
+one file, which the dashboard page reads). Each carries ``as_of``.
 
 Every risk figure here is PROVISIONAL (暫定): historical simulation, 99%,
 1-day, two-year lookback, today's holdings replayed over past returns. The
@@ -24,12 +26,10 @@ The calculations are pure functions of the parsed positions and a
 from __future__ import annotations
 
 import argparse
-import csv
 import importlib
 import json
 import math
 import os
-import re
 import sys
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -38,6 +38,17 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+
+# The positions schema sits beside this script, wherever it was copied.
+sys.path.insert(
+    0, str(Path(__file__).resolve().parent if "__file__" in globals() else Path.cwd())
+)
+from positions import (  # noqa: E402
+    NEEDS_PROXY_OR_MARK,  # noqa: F401  (the tests read it from here)
+    PortfolioValidationError,
+    Position,
+    load_book,
+)
 
 # ---------------------------------------------------------------------------
 # Fixed parameters. The skills quote these; change them here only.
@@ -95,285 +106,31 @@ SCENARIOS: list[dict[str, Any]] = [
     },
 ]
 
-REQUIRED_COLUMNS = [
-    "symbol",
-    "instrument_type",
-    "quantity",
-    "strike",
-    "expiry",
-    "right",
-    "underlying",
-    "multiplier",
-    "strategy",
-    "theme",
-    "proxy",
-    "mark_price",
-    "currency",
-    "notes",
-]
-#: Optional columns: read when present, never required.
-OPTIONAL_COLUMNS = ["duration"]
-
-INSTRUMENT_TYPES = {
-    "equity",
-    "etf",
-    "option",
-    "future",
-    "bond",
-    "fx",
-    "crypto",
-    "cash",
-    "other",
-}
-#: Types yfinance has no price for on their own: they need a proxy or a mark.
-NEEDS_PROXY_OR_MARK = {"bond", "other"}
-
-_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+#: Where the user's positions live: the server keeps them in its database
+#: and shows them to the computer as this file.
+POSITIONS_FILE = ".agents/user/profile/positions.json"
 
 
-class PortfolioValidationError(ValueError):
-    """A portfolio CSV that cannot be used as written. Lists every problem."""
-
-
-@dataclass(frozen=True)
-class Position:
-    portfolio: str
-    symbol: str
-    instrument_type: str
-    quantity: float
-    strike: float | None = None
-    expiry: date | None = None
-    right: str | None = None  # "C" or "P"
-    underlying: str | None = None
-    multiplier: float = 1.0
-    strategy: str = ""
-    theme: str = ""
-    proxy: str | None = None
-    mark_price: float | None = None
-    currency: str = "USD"
-    notes: str = ""
-    duration: float | None = None
-
-    @property
-    def key(self) -> str:
-        """A label unique within a portfolio."""
-        if self.instrument_type == "option":
-            return f"{self.underlying} {self.expiry.isoformat()} {self.strike:g}{self.right}"
-        return self.symbol
-
-    @property
-    def price_symbol(self) -> str | None:
-        """The series whose returns drive this position."""
-        if self.instrument_type == "option":
-            return self.underlying
-        if self.proxy:
-            return self.proxy
-        if self.instrument_type == "cash":
-            return None
-        if self.instrument_type in NEEDS_PROXY_OR_MARK:
-            return None
-        return self.symbol
-
-
-# ---------------------------------------------------------------------------
-# CSV validation
-# ---------------------------------------------------------------------------
-
-
-def _num(value: str) -> float | None:
-    value = (value or "").strip().replace(",", "")
-    if not value:
-        return None
-    return float(value)
-
-
-def parse_positions(
-    rows: list[dict[str, str]],
-    portfolio: str,
-    *,
-    header: list[str] | None = None,
-    today: date | None = None,
-) -> list[Position]:
-    """Validate rows read from one CSV and return its positions.
-
-    Raises PortfolioValidationError naming the file's every problem, by line,
-    so one run shows all of them.
-    """
-    today = today or date.today()
-    problems: list[str] = []
-    if not _NAME_RE.match(portfolio):
-        problems.append(
-            f"file name {portfolio!r}: use lower-case letters, digits, '-' or '_' "
-            "(it becomes the portfolio's name)"
-        )
-    if portfolio == "total":
-        problems.append("file name 'total' is reserved for the combined figures")
-    if header is not None:
-        missing = [c for c in REQUIRED_COLUMNS if c not in header]
-        if missing:
-            raise PortfolioValidationError(
-                f"{portfolio}.csv: missing column(s) {', '.join(missing)}. "
-                f"Required header: {','.join(REQUIRED_COLUMNS)}"
-            )
-    if not rows:
-        problems.append("no positions")
-
-    positions: list[Position] = []
-    seen: set[str] = set()
-    for line, row in enumerate(rows, start=2):  # line 1 is the header
-        where = f"line {line}"
-        get = lambda c: (row.get(c) or "").strip()  # noqa: E731
-        symbol = get("symbol")
-        itype = get("instrument_type").lower()
-        if not symbol:
-            problems.append(f"{where}: symbol is empty")
-            continue
-        where = f"line {line} ({symbol})"
-        if itype not in INSTRUMENT_TYPES:
-            problems.append(
-                f"{where}: instrument_type {itype!r} is not one of {', '.join(sorted(INSTRUMENT_TYPES))}"
-            )
-            continue
-        try:
-            quantity = _num(get("quantity"))
-            strike = _num(get("strike"))
-            multiplier = _num(get("multiplier"))
-            mark = _num(get("mark_price"))
-            duration = _num(get("duration"))
-        except ValueError as e:
-            problems.append(f"{where}: a numeric column does not parse ({e})")
-            continue
-        if quantity is None or quantity == 0:
-            problems.append(
-                f"{where}: quantity must be a non-zero number (negative = short)"
-            )
-            continue
-        if multiplier is not None and multiplier <= 0:
-            problems.append(f"{where}: multiplier must be positive")
-        if mark is not None and mark < 0:
-            problems.append(f"{where}: mark_price must not be negative")
-        currency = (get("currency") or "USD").upper()
-        if not re.fullmatch(r"[A-Z]{3}", currency):
-            problems.append(f"{where}: currency {currency!r} is not a 3-letter code")
-
-        expiry = None
-        right = None
-        underlying = get("underlying") or None
-        if itype == "option":
-            if strike is None or strike <= 0:
-                problems.append(f"{where}: option needs a positive strike")
-            try:
-                expiry = date.fromisoformat(get("expiry"))
-            except ValueError:
-                problems.append(
-                    f"{where}: option expiry {get('expiry')!r} is not YYYY-MM-DD"
-                )
-            else:
-                if expiry <= today:
-                    problems.append(
-                        f"{where}: option expiry {expiry} is not in the future"
-                    )
-            raw_right = get("right").upper()
-            right = {"C": "C", "CALL": "C", "P": "P", "PUT": "P"}.get(raw_right)
-            if right is None:
-                problems.append(f"{where}: option right {raw_right!r} must be C or P")
-            if not underlying:
-                problems.append(f"{where}: option needs an underlying")
-            if multiplier is None:
-                multiplier = 100.0
-        else:
-            if any(get(c) for c in ("strike", "expiry", "right")):
-                problems.append(f"{where}: strike/expiry/right are for options only")
-        if itype == "future" and multiplier is None:
-            problems.append(f"{where}: future needs its contract multiplier")
-        if itype in NEEDS_PROXY_OR_MARK and not get("proxy") and mark is None:
-            problems.append(
-                f"{where}: {itype} needs a proxy (a priced symbol) or a mark_price"
-            )
-        if itype == "cash" and mark is None:
-            mark = 1.0
-
-        position = Position(
-            portfolio=portfolio,
-            symbol=symbol.upper() if itype != "option" else symbol,
-            instrument_type=itype,
-            quantity=quantity,
-            strike=strike,
-            expiry=expiry,
-            right=right,
-            underlying=underlying.upper() if underlying else None,
-            multiplier=multiplier if multiplier is not None else 1.0,
-            strategy=get("strategy"),
-            theme=get("theme"),
-            proxy=(get("proxy").upper() or None),
-            mark_price=mark,
-            currency=currency,
-            notes=get("notes"),
-            duration=duration,
-        )
-        if itype == "option" and (
-            expiry is None or right is None or strike is None or not underlying
-        ):
-            continue
-        if position.key in seen:
-            problems.append(
-                f"{where}: duplicate position {position.key}; merge the rows"
-            )
-        seen.add(position.key)
-        positions.append(position)
-
-    if problems:
-        raise PortfolioValidationError(
-            f"{portfolio}.csv has {len(problems)} problem(s):\n  - "
-            + "\n  - ".join(problems)
-        )
-    return positions
-
-
-def load_portfolio_csv(path: Path, *, today: date | None = None) -> list[Position]:
-    with path.open(newline="", encoding="utf-8-sig") as f:
-        reader = csv.DictReader(f)
-        header = [h.strip() for h in (reader.fieldnames or [])]
-        reader.fieldnames = header
-        rows = [
-            r
-            for r in reader
-            if any((v or "").strip() for v in r.values() if isinstance(v, str))
-        ]
-    return parse_positions(rows, path.stem.lower(), header=header, today=today)
-
-
-def load_portfolios(
-    folder: Path, *, today: date | None = None
-) -> dict[str, list[Position]]:
-    """Every ``*.csv`` in *folder*, validated together so one run reports all."""
-    files = sorted(folder.glob("*.csv"))
-    if not files:
-        raise PortfolioValidationError(f"no portfolio CSVs in {folder}")
-    loaded, errors = {}, []
-    for path in files:
-        try:
-            loaded[path.stem.lower()] = load_portfolio_csv(path, today=today)
-        except PortfolioValidationError as e:
-            errors.append(str(e))
-    if errors:
-        raise PortfolioValidationError("\n".join(errors))
-    return loaded
-
-
-def find_portfolio_folder(workspace: Path) -> Path:
-    """The Drive's ``portfolios/`` when it has CSVs, else the workspace's."""
-    env = os.environ.get("NYU_PORTFOLIO_DIR")
+def find_positions_file(workspace: Path) -> Path:
+    """``positions.json`` in the profile folder, or a copy beside this script
+    where the file mount is not served (the skill writes one there)."""
+    env = os.environ.get("NYU_POSITIONS_FILE")
     candidates = [Path(env)] if env else []
     candidates += [
-        workspace / ".agents/drive/personal/portfolios",
-        workspace / "portfolios",
+        workspace / POSITIONS_FILE,
+        workspace / "dashboard" / "positions.json",
     ]
-    for folder in candidates:
-        if folder.is_dir() and any(folder.glob("*.csv")):
-            return folder
+    for path in candidates:
+        if path.is_file():
+            return path
     raise PortfolioValidationError(
-        "no portfolio CSVs found; looked in " + ", ".join(str(c) for c in candidates)
+        [
+            (
+                "",
+                "no positions: import a portfolio first (the import-portfolio skill); looked in "
+                + ", ".join(str(c) for c in candidates),
+            )
+        ]
     )
 
 
@@ -1288,9 +1045,12 @@ def write_json(out: Path, name: str, payload: dict[str, Any], as_of: str) -> Non
 
 
 def run(
-    portfolio_dir: Path, out_dir: Path, *, today: date | None = None
+    positions_file: Path, out_dir: Path, *, today: date | None = None
 ) -> dict[str, Any]:
-    books = load_portfolios(portfolio_dir, today=today)
+    books, expired = load_book(positions_file, today=today)
+    books = {name: ps for name, ps in books.items() if ps}
+    if not books:
+        raise PortfolioValidationError([("", "every position has expired")])
     everything = [p for ps in books.values() for p in ps]
     md = fetch_market_data(everything, today=today)
     as_of = datetime.now(timezone.utc).isoformat()
@@ -1304,12 +1064,18 @@ def run(
         "risk",
         {
             "portfolios": sorted(results),
-            "source_folder": str(portfolio_dir),
+            "source": str(positions_file),
+            "expired": expired,
             "books": {**results, "total": total},
         },
         as_of,
     )
-    return {"as_of": as_of, "portfolios": sorted(results), "total": total["summary"]}
+    return {
+        "as_of": as_of,
+        "portfolios": sorted(results),
+        "expired": expired,
+        "total": total["summary"],
+    }
 
 
 def _distinct(positions: list[Position]) -> list[Position]:
@@ -1336,19 +1102,21 @@ def main(argv: list[str] | None = None) -> None:
     here = Path(__file__).resolve().parent if "__file__" in globals() else Path.cwd()
     workspace = here.parent if here.name == "dashboard" else Path.cwd()
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--portfolios", type=Path, default=None)
+    parser.add_argument("--positions", type=Path, default=None)
     parser.add_argument("--out", type=Path, default=None)
     # parse_known_args: under ExecuteCode, sys.argv carries the kernel's own flags.
     args, _ = parser.parse_known_args(argv if argv is not None else [])
-    folder = args.portfolios or find_portfolio_folder(workspace)
+    source = args.positions or find_positions_file(workspace)
     out = args.out or (
         here / "data" if here.name == "dashboard" else workspace / "dashboard" / "data"
     )
-    summary = run(folder, out)
+    summary = run(source, out)
     t = summary["total"]
     print(
-        f"refresh ok: {len(summary['portfolios'])} portfolio(s) from {folder} -> {out}"
+        f"refresh ok: {len(summary['portfolios'])} portfolio(s) from {source} -> {out}"
     )
+    for line in summary["expired"]:
+        print(f"left out: {line}")
     print(
         f"total gross {t['gross_exposure']:,.0f}  net {t['net_exposure']:,.0f}  "
         f"VaR99 {t.get('var_99_1d') or float('nan'):,.0f}  ES99 {t.get('es_99_1d') or float('nan'):,.0f} (provisional)"

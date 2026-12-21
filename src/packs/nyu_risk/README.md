@@ -1,6 +1,12 @@
 # nyu_risk
 
-Portfolio risk for PMs and risk managers, as one pack: the `nyu-portfolio-risk` bundle in `plugins/` here (five skills, a refresh script, a dashboard page and example portfolios) and the agent part that registers its skills. It has no server part, no tables and no MCP server; its quant packages are in the base sandbox image (`DEFAULT_DEPENDENCIES`, `Dockerfile.sandbox`).
+Portfolio risk for PMs and risk managers, as one pack:
+
+- the `nyu-portfolio-risk` bundle in `plugins/` here: six skills, the refresh script and positions schema, a dashboard page and example portfolios;
+- the agent part that registers the skills;
+- each user's positions in the `nyu_positions` table (its own chain, `migrations/versions`), shown to the agent as `.agents/user/profile/positions.json` (`positions_file.py`). A save is checked by `skills/risk-dashboard/scripts/positions.py`, the same schema `refresh.py` reads with, which the server loads by its path because only a skill's folder reaches the computer.
+
+No MCP server and no routes; the quant packages are in the base sandbox image (`DEFAULT_DEPENDENCIES`, `Dockerfile.sandbox`). Positions get in through the `import-portfolio` skill (any file the user attaches, or the examples).
 
 ## Turning it on
 
@@ -13,12 +19,12 @@ packs:
   - nyu_risk
 ```
 
-and `APP_ENV=<name>` in `.env`. It needs finance: its skills read finance's market data tools and `dashboard-page`.
+and `APP_ENV=<name>` in `.env`. It needs finance: its skills read finance's market data tools and `dashboard-page`. Create its table with `python -m src.packs.migrate upgrade` (`make migrate`; the Docker entrypoint runs it). A computer made before the image gained the quant packages keeps its old image until it is recreated.
 
 ## Tests
 
 ```bash
-uv run pytest tests/unit/nyu_portfolio_risk                                  # script, CSVs, manifest
+uv run pytest tests/unit/nyu_portfolio_risk                                  # scripts, schema, profile file, manifest
 LANGALPHA_TEST_PACKS=finance,nyu_risk uv run pytest tests/unit/nyu_portfolio_risk   # plus registration
 ```
 

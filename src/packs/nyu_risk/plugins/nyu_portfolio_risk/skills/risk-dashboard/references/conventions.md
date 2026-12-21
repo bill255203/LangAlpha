@@ -4,29 +4,27 @@ Every skill in this plugin follows these. They exist so the same question gets t
 
 ## Where portfolios live
 
-- One CSV per portfolio, in the Drive: `.agents/drive/personal/portfolios/<name>.csv`. The file name (lower-case, `a-z 0-9 _ -`) is the portfolio's name; `total` is reserved.
-- No Drive in this turn (no `<drive_system>` in your prompt): the workspace's `portfolios/` folder.
-- Positions come only from these CSVs. Never from the built-in holdings (`portfolio.json`, `<la-portfolio>`, `portfolio.holdings`), which have no instrument types, Greeks or strategy tags.
-- No CSV yet: offer to copy the examples (`.agents/skills/risk-dashboard/examples/portfolios/*.csv`) into the Drive's `portfolios/`, or ask the user to upload theirs there.
+- Every portfolio of the user is in `.agents/user/profile/positions.json`: rows in the server's database, private to the user, the same in every workspace. Write it only through the import-portfolio skill; the server checks every save against `scripts/positions.py` and keeps nothing until all of it passes.
+- Positions come only from this file. Never from the built-in holdings (`portfolio.json`, `<la-portfolio>`, `portfolio.holdings`), which have no options terms or strategy tags.
+- Empty: import first (`.agents/skills/import-portfolio/SKILL.md`), from the user's file or the examples.
 
-## CSV schema
+## Position fields
 
-Header, exactly these columns in any order (extra columns are ignored; an optional `duration` column is read for bonds):
+`{"portfolios": [{"name": ..., "positions": [{field: value, ...}]}]}`. A portfolio's `name` is lower-case `a-z 0-9 _ -`; `total` is reserved. Leave out a field that does not apply.
 
-`symbol,instrument_type,quantity,strike,expiry,right,underlying,multiplier,strategy,theme,proxy,mark_price,currency,notes`
-
-| Column | Rule |
+| Field | Rule |
 |---|---|
-| `instrument_type` | `equity`, `etf`, `option`, `future`, `bond`, `fx`, `crypto`, `cash`, `other` |
-| `quantity` | Non-zero; negative is short. Bonds: face value. Cash: amount |
-| `strike`, `expiry` (YYYY-MM-DD, future), `right` (C/P), `underlying` | Options only, all four required |
+| `symbol`, `instrument_type`, `quantity` | Required. Type is `equity`, `etf`, `option`, `future`, `bond`, `fx`, `crypto`, `cash`, `other`. Quantity non-zero, negative short; bonds face value, cash the amount |
+| `strike`, `expiry` (YYYY-MM-DD), `right` (C/P), `underlying` | Options only, all four required |
 | `multiplier` | Options default 100; futures required (ES 50, ZN 1000, GC 100); bonds 0.01 when quantity is face and the price is per 100 |
 | `proxy` | A Yahoo symbol whose returns stand in for an instrument Yahoo cannot price (a bond via `IEF`, a private fund via an index ETF) |
 | `mark_price` | The price to value it at, when Yahoo has none or the user's mark wins. With a proxy: value from the mark, moves from the proxy. Without one: valued, but out of VaR, correlation and stress, and listed under `gaps` |
+| `duration` | Years, for a bond; rates stress uses it |
 | `strategy`, `theme` | Free tags; the dashboard and reviews group by them |
-| `currency` | 3 letters; non-USD lines convert through Yahoo's `<CCY>USD=X` |
+| `currency` | 3 letters, default USD; non-USD lines convert through Yahoo's `<CCY>USD=X` |
+| `notes` | Free text |
 
-`refresh.py` validates every file before it prices anything and stops with every problem by line. Fix the CSV; never work around a validation error.
+An option past its expiry may stay saved; `refresh.py` leaves it out and lists it under `expired` in `risk.json`.
 
 ## Fixed risk parameters (provisional, 暫定)
 

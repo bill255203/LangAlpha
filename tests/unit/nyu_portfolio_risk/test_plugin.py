@@ -12,7 +12,7 @@ from harness.agent.middleware.skills.content import resolve_skill_dir
 from harness.agent.middleware.skills.registry import builtin_skills, list_skills
 from tests.unit.nyu_portfolio_risk.conftest import PLUGIN, SCRIPT
 
-SKILLS = ["risk-dashboard", "sod-eod-review", "scenario-regime", "portfolio-construction", "performance-attribution"]
+SKILLS = ["risk-dashboard", "import-portfolio", "sod-eod-review", "scenario-regime", "portfolio-construction", "performance-attribution"]
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
 
 
@@ -45,13 +45,15 @@ def test_skill_frontmatter(name):
 
 
 def test_shared_files_ship_inside_the_skill_they_belong_to():
-    """Only a skill's folder reaches the computer, so the script, page and
-    examples the other skills point to live in risk-dashboard's."""
+    """Only a skill's folder reaches the computer, so the scripts and page the
+    other skills point to live in risk-dashboard's, and the examples in
+    import-portfolio's."""
     base = PLUGIN / "skills" / "risk-dashboard"
-    for rel in ("scripts/refresh.py", "assets/index.html", "references/conventions.md",
-                "examples/portfolios/pm_equity.csv", "examples/portfolios/pm_macro.csv"):
+    for rel in ("scripts/refresh.py", "scripts/positions.py", "assets/index.html", "references/conventions.md"):
         assert (base / rel).is_file(), rel
     assert SCRIPT == base / "scripts" / "refresh.py"
+    assert (PLUGIN / "skills" / "import-portfolio" / "examples" / "positions.json").is_file()
+    assert not (base / "examples").exists(), "positions come from the profile file, not CSVs"
 
 
 @pytest.mark.pack("nyu_risk")

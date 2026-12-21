@@ -18,7 +18,7 @@ Read `.agents/skills/risk-dashboard/references/conventions.md` first.
 import runpy
 from pathlib import Path
 rf = runpy.run_path("dashboard/refresh.py")            # run_name is not __main__: nothing runs
-books = rf["load_portfolios"](rf["find_portfolio_folder"](Path(".")))
+books, expired = rf["load_book"](rf["find_positions_file"](Path(".")))  # {name: [Position]}
 # rf["SCENARIOS"], rf["window_return"], rf["fetch_history"], rf["bs_price"], rf["regression_beta"]
 ```
 

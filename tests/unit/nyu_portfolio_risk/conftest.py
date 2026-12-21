@@ -1,4 +1,4 @@
-"""Load the plugin's refresh script as a module, as the sandbox runs it."""
+"""Load the plugin's scripts as modules, as the sandbox runs them."""
 
 from __future__ import annotations
 
@@ -11,7 +11,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[3]
 PLUGIN = ROOT / "src" / "packs" / "nyu_risk" / "plugins" / "nyu_portfolio_risk"
 SCRIPT = PLUGIN / "skills" / "risk-dashboard" / "scripts" / "refresh.py"
-EXAMPLES = PLUGIN / "skills" / "risk-dashboard" / "examples" / "portfolios"
+SCHEMA = PLUGIN / "skills" / "risk-dashboard" / "scripts" / "positions.py"
+EXAMPLES = PLUGIN / "skills" / "import-portfolio" / "examples" / "positions.json"
 
 
 @pytest.fixture(scope="session")
@@ -23,3 +24,9 @@ def rf():
     sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
+
+
+@pytest.fixture(scope="session")
+def schema(rf):
+    """The positions schema, as refresh.py imported it."""
+    return sys.modules["positions"]

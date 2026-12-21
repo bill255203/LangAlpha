@@ -1,0 +1,517 @@
+{
+  "portfolios": [
+    {
+      "name": "pm_equity",
+      "positions": [
+        {
+          "symbol": "AAPL",
+          "instrument_type": "equity",
+          "quantity": 4000,
+          "strategy": "core_long",
+          "theme": "mega_cap_tech",
+          "currency": "USD"
+        },
+        {
+          "symbol": "MSFT",
+          "instrument_type": "equity",
+          "quantity": 3000,
+          "strategy": "core_long",
+          "theme": "mega_cap_tech",
+          "currency": "USD"
+        },
+        {
+          "symbol": "NVDA",
+          "instrument_type": "equity",
+          "quantity": 9000,
+          "strategy": "core_long",
+          "theme": "ai_semis",
+          "currency": "USD"
+        },
+        {
+          "symbol": "AVGO",
+          "instrument_type": "equity",
+          "quantity": 2500,
+          "strategy": "core_long",
+          "theme": "ai_semis",
+          "currency": "USD"
+        },
+        {
+          "symbol": "AMD",
+          "instrument_type": "equity",
+          "quantity": 1200,
+          "strategy": "core_long",
+          "theme": "ai_semis",
+          "currency": "USD"
+        },
+        {
+          "symbol": "AMZN",
+          "instrument_type": "equity",
+          "quantity": 3500,
+          "strategy": "core_long",
+          "theme": "consumer_platforms",
+          "currency": "USD"
+        },
+        {
+          "symbol": "GOOGL",
+          "instrument_type": "equity",
+          "quantity": 3000,
+          "strategy": "core_long",
+          "theme": "mega_cap_tech",
+          "currency": "USD"
+        },
+        {
+          "symbol": "META",
+          "instrument_type": "equity",
+          "quantity": 1200,
+          "strategy": "core_long",
+          "theme": "consumer_platforms",
+          "currency": "USD"
+        },
+        {
+          "symbol": "JPM",
+          "instrument_type": "equity",
+          "quantity": 2500,
+          "strategy": "value_long",
+          "theme": "financials",
+          "currency": "USD"
+        },
+        {
+          "symbol": "V",
+          "instrument_type": "equity",
+          "quantity": 1500,
+          "strategy": "value_long",
+          "theme": "financials",
+          "currency": "USD"
+        },
+        {
+          "symbol": "UNH",
+          "instrument_type": "equity",
+          "quantity": 1500,
+          "strategy": "value_long",
+          "theme": "healthcare",
+          "currency": "USD"
+        },
+        {
+          "symbol": "LLY",
+          "instrument_type": "equity",
+          "quantity": 400,
+          "strategy": "core_long",
+          "theme": "healthcare",
+          "currency": "USD"
+        },
+        {
+          "symbol": "XOM",
+          "instrument_type": "equity",
+          "quantity": 3000,
+          "strategy": "value_long",
+          "theme": "energy",
+          "currency": "USD"
+        },
+        {
+          "symbol": "COST",
+          "instrument_type": "equity",
+          "quantity": 400,
+          "strategy": "core_long",
+          "theme": "consumer_staples",
+          "currency": "USD"
+        },
+        {
+          "symbol": "HD",
+          "instrument_type": "equity",
+          "quantity": 1200,
+          "strategy": "value_long",
+          "theme": "consumer_discretionary",
+          "currency": "USD"
+        },
+        {
+          "symbol": "CRM",
+          "instrument_type": "equity",
+          "quantity": 2000,
+          "strategy": "core_long",
+          "theme": "software",
+          "currency": "USD"
+        },
+        {
+          "symbol": "TSLA",
+          "instrument_type": "equity",
+          "quantity": -1500,
+          "strategy": "single_name_short",
+          "theme": "ev_autos",
+          "currency": "USD",
+          "notes": "crowded long; borrow ok"
+        },
+        {
+          "symbol": "INTC",
+          "instrument_type": "equity",
+          "quantity": -6000,
+          "strategy": "single_name_short",
+          "theme": "ai_semis",
+          "currency": "USD",
+          "notes": "pair vs NVDA"
+        },
+        {
+          "symbol": "NFLX",
+          "instrument_type": "equity",
+          "quantity": -5000,
+          "strategy": "single_name_short",
+          "theme": "consumer_platforms",
+          "currency": "USD"
+        },
+        {
+          "symbol": "IWM",
+          "instrument_type": "etf",
+          "quantity": -4000,
+          "strategy": "index_hedge",
+          "theme": "small_caps",
+          "currency": "USD"
+        },
+        {
+          "symbol": "NVDA 2027-03-19 145C",
+          "instrument_type": "option",
+          "quantity": 40,
+          "strike": 145,
+          "expiry": "2027-03-19",
+          "right": "C",
+          "underlying": "NVDA",
+          "multiplier": 100,
+          "strategy": "convexity",
+          "theme": "ai_semis",
+          "currency": "USD",
+          "notes": "upside into earnings"
+        },
+        {
+          "symbol": "MSFT 2027-03-19 460C",
+          "instrument_type": "option",
+          "quantity": 20,
+          "strike": 460,
+          "expiry": "2027-03-19",
+          "right": "C",
+          "underlying": "MSFT",
+          "multiplier": 100,
+          "strategy": "convexity",
+          "theme": "mega_cap_tech",
+          "currency": "USD"
+        },
+        {
+          "symbol": "AAPL 2027-03-19 320P",
+          "instrument_type": "option",
+          "quantity": 30,
+          "strike": 320,
+          "expiry": "2027-03-19",
+          "right": "P",
+          "underlying": "AAPL",
+          "multiplier": 100,
+          "strategy": "protection",
+          "theme": "mega_cap_tech",
+          "currency": "USD"
+        },
+        {
+          "symbol": "SPY 2027-03-19 700P",
+          "instrument_type": "option",
+          "quantity": 50,
+          "strike": 700,
+          "expiry": "2027-03-19",
+          "right": "P",
+          "underlying": "SPY",
+          "multiplier": 100,
+          "strategy": "protection",
+          "theme": "index_hedge",
+          "currency": "USD",
+          "notes": "tail hedge"
+        },
+        {
+          "symbol": "ES=F",
+          "instrument_type": "future",
+          "quantity": -4,
+          "multiplier": 50,
+          "strategy": "index_hedge",
+          "theme": "us_large_cap",
+          "currency": "USD",
+          "notes": "E-mini S&P 500 front month"
+        },
+        {
+          "symbol": "UST 4.25% 2034",
+          "instrument_type": "bond",
+          "quantity": 500000,
+          "multiplier": 0.01,
+          "strategy": "cash_management",
+          "theme": "rates",
+          "proxy": "IEF",
+          "mark_price": 98.75,
+          "currency": "USD",
+          "notes": "face value; priced at mark; returns from IEF"
+        },
+        {
+          "symbol": "PRIVATE CO SAFE",
+          "instrument_type": "other",
+          "quantity": 1,
+          "strategy": "venture",
+          "theme": "private",
+          "mark_price": 250000,
+          "currency": "USD",
+          "notes": "no market price; mark only"
+        },
+        {
+          "symbol": "USD CASH",
+          "instrument_type": "cash",
+          "quantity": 1500000,
+          "strategy": "cash_management",
+          "theme": "cash",
+          "currency": "USD"
+        }
+      ]
+    },
+    {
+      "name": "pm_macro",
+      "positions": [
+        {
+          "symbol": "SPY",
+          "instrument_type": "etf",
+          "quantity": 3000,
+          "strategy": "global_equity",
+          "theme": "us_large_cap",
+          "currency": "USD"
+        },
+        {
+          "symbol": "QQQ",
+          "instrument_type": "etf",
+          "quantity": 1500,
+          "strategy": "global_equity",
+          "theme": "us_growth",
+          "currency": "USD"
+        },
+        {
+          "symbol": "EFA",
+          "instrument_type": "etf",
+          "quantity": 12000,
+          "strategy": "global_equity",
+          "theme": "developed_ex_us",
+          "currency": "USD"
+        },
+        {
+          "symbol": "EEM",
+          "instrument_type": "etf",
+          "quantity": -15000,
+          "strategy": "em_relative_value",
+          "theme": "emerging_markets",
+          "currency": "USD",
+          "notes": "short EM vs DM"
+        },
+        {
+          "symbol": "TLT",
+          "instrument_type": "etf",
+          "quantity": 15000,
+          "strategy": "duration",
+          "theme": "us_rates",
+          "currency": "USD",
+          "notes": "long duration"
+        },
+        {
+          "symbol": "IEF",
+          "instrument_type": "etf",
+          "quantity": 10000,
+          "strategy": "duration",
+          "theme": "us_rates",
+          "currency": "USD"
+        },
+        {
+          "symbol": "HYG",
+          "instrument_type": "etf",
+          "quantity": -12000,
+          "strategy": "credit",
+          "theme": "credit_spread",
+          "currency": "USD",
+          "notes": "short high yield"
+        },
+        {
+          "symbol": "LQD",
+          "instrument_type": "etf",
+          "quantity": 6000,
+          "strategy": "credit",
+          "theme": "credit_spread",
+          "currency": "USD"
+        },
+        {
+          "symbol": "GLD",
+          "instrument_type": "etf",
+          "quantity": 2500,
+          "strategy": "real_assets",
+          "theme": "gold",
+          "currency": "USD"
+        },
+        {
+          "symbol": "SLV",
+          "instrument_type": "etf",
+          "quantity": 10000,
+          "strategy": "real_assets",
+          "theme": "precious_metals",
+          "currency": "USD"
+        },
+        {
+          "symbol": "USO",
+          "instrument_type": "etf",
+          "quantity": 2000,
+          "strategy": "commodities",
+          "theme": "oil",
+          "currency": "USD"
+        },
+        {
+          "symbol": "XLE",
+          "instrument_type": "etf",
+          "quantity": -5000,
+          "strategy": "commodities",
+          "theme": "oil",
+          "currency": "USD",
+          "notes": "hedge vs USO"
+        },
+        {
+          "symbol": "UUP",
+          "instrument_type": "etf",
+          "quantity": 20000,
+          "strategy": "fx",
+          "theme": "usd_strength",
+          "currency": "USD",
+          "notes": "long dollar basket"
+        },
+        {
+          "symbol": "FXE",
+          "instrument_type": "etf",
+          "quantity": -4000,
+          "strategy": "fx",
+          "theme": "eur",
+          "currency": "USD",
+          "notes": "short euro"
+        },
+        {
+          "symbol": "FXY",
+          "instrument_type": "etf",
+          "quantity": 6000,
+          "strategy": "fx",
+          "theme": "jpy",
+          "currency": "USD",
+          "notes": "long yen"
+        },
+        {
+          "symbol": "XLF",
+          "instrument_type": "etf",
+          "quantity": 8000,
+          "strategy": "global_equity",
+          "theme": "financials",
+          "currency": "USD"
+        },
+        {
+          "symbol": "KRE",
+          "instrument_type": "etf",
+          "quantity": -6000,
+          "strategy": "global_equity",
+          "theme": "regional_banks",
+          "currency": "USD"
+        },
+        {
+          "symbol": "TLT 2027-03-19 82C",
+          "instrument_type": "option",
+          "quantity": 200,
+          "strike": 82,
+          "expiry": "2027-03-19",
+          "right": "C",
+          "underlying": "TLT",
+          "multiplier": 100,
+          "strategy": "duration",
+          "theme": "us_rates",
+          "currency": "USD",
+          "notes": "rally convexity"
+        },
+        {
+          "symbol": "GLD 2027-03-19 340C",
+          "instrument_type": "option",
+          "quantity": 40,
+          "strike": 340,
+          "expiry": "2027-03-19",
+          "right": "C",
+          "underlying": "GLD",
+          "multiplier": 100,
+          "strategy": "real_assets",
+          "theme": "gold",
+          "currency": "USD"
+        },
+        {
+          "symbol": "SPY 2027-03-19 680P",
+          "instrument_type": "option",
+          "quantity": 60,
+          "strike": 680,
+          "expiry": "2027-03-19",
+          "right": "P",
+          "underlying": "SPY",
+          "multiplier": 100,
+          "strategy": "tail_hedge",
+          "theme": "us_large_cap",
+          "currency": "USD"
+        },
+        {
+          "symbol": "QQQ 2027-03-19 640P",
+          "instrument_type": "option",
+          "quantity": 30,
+          "strike": 640,
+          "expiry": "2027-03-19",
+          "right": "P",
+          "underlying": "QQQ",
+          "multiplier": 100,
+          "strategy": "tail_hedge",
+          "theme": "us_growth",
+          "currency": "USD"
+        },
+        {
+          "symbol": "ZN=F",
+          "instrument_type": "future",
+          "quantity": 20,
+          "multiplier": 1000,
+          "strategy": "duration",
+          "theme": "us_rates",
+          "currency": "USD",
+          "notes": "10Y T-Note front month"
+        },
+        {
+          "symbol": "GC=F",
+          "instrument_type": "future",
+          "quantity": -3,
+          "multiplier": 100,
+          "strategy": "real_assets",
+          "theme": "gold",
+          "currency": "USD",
+          "notes": "partial hedge of GLD calls"
+        },
+        {
+          "symbol": "UST 2Y NOTE",
+          "instrument_type": "bond",
+          "quantity": 2000000,
+          "multiplier": 0.01,
+          "strategy": "duration",
+          "theme": "us_rates",
+          "proxy": "SHY",
+          "mark_price": 99.6,
+          "currency": "USD",
+          "notes": "face value; priced at mark; returns from SHY"
+        },
+        {
+          "symbol": "EM SOVEREIGN BASKET",
+          "instrument_type": "bond",
+          "quantity": 1000000,
+          "multiplier": 0.01,
+          "strategy": "em_relative_value",
+          "theme": "emerging_markets",
+          "proxy": "EMB",
+          "currency": "USD",
+          "notes": "no mark; valued and moved by EMB (face x 0.01 x EMB price)"
+        },
+        {
+          "symbol": "USD CASH",
+          "instrument_type": "cash",
+          "quantity": 2000000,
+          "strategy": "cash_management",
+          "theme": "cash",
+          "currency": "USD"
+        }
+      ]
+    }
+  ]
+}

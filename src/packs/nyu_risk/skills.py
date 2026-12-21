@@ -3,7 +3,7 @@
 Each description is the `description:` of the skill's SKILL.md frontmatter in
 src/packs/nyu_risk/plugins/nyu_portfolio_risk/skills/, copied verbatim (locked by
 tests/unit/nyu_portfolio_risk/test_plugin.py). The others read risk-dashboard's
-conventions and refresh script, so they require it.
+conventions and scripts, so they require it.
 """
 
 from __future__ import annotations
@@ -15,12 +15,24 @@ SKILLS: tuple[PlacedSkill, ...] = (
         SkillDefinition(
             name="risk-dashboard",
             description=(
-                "Portfolio risk dashboard built from the user's portfolio CSVs: holdings, gross and net exposure, daily P&L, concentration, correlation heatmap, provisional VaR/ES and fixed stress scenarios, one selector across every portfolio, refreshed on a schedule. Also refreshes the risk numbers the other portfolio-risk skills read. Triggers on risk dashboard, portfolio dashboard, refresh my risk, update the risk numbers, show my books, VaR dashboard."
+                "Portfolio risk dashboard built from the user's saved portfolios: holdings, gross and net exposure, daily P&L, concentration, correlation heatmap, provisional VaR/ES and fixed stress scenarios, one selector across every portfolio, refreshed on a schedule. Also refreshes the risk numbers the other portfolio-risk skills read. Triggers on risk dashboard, portfolio dashboard, refresh my risk, update the risk numbers, show my books, VaR dashboard."
             ),
             skill_md_path="skills/risk-dashboard/SKILL.md",
             command="risk-dashboard",
         ),
         after="xlsx",
+    ),
+    PlacedSkill(
+        SkillDefinition(
+            name="import-portfolio",
+            description=(
+                "Import or change the user's portfolios for the risk skills: turn any holdings file they attach (broker CSV or Excel export, PDF statement, screenshot) into positions saved privately in their profile, load the example portfolios, or edit, rename or remove positions and portfolios. Use when the user attaches a holdings file, even with no message. Triggers on import portfolio, upload my positions, here are my holdings, update my book, load the example portfolios, add, cut or close a position, remove a portfolio."
+            ),
+            skill_md_path="skills/import-portfolio/SKILL.md",
+            command="import-portfolio",
+            requires=("risk-dashboard",),
+        ),
+        after="risk-dashboard",
     ),
     PlacedSkill(
         SkillDefinition(
@@ -32,7 +44,7 @@ SKILLS: tuple[PlacedSkill, ...] = (
             command="sod-eod-review",
             requires=("risk-dashboard",),
         ),
-        after="risk-dashboard",
+        after="import-portfolio",
     ),
     PlacedSkill(
         SkillDefinition(

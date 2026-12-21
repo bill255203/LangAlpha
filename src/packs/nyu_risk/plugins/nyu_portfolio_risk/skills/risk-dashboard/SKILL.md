@@ -1,13 +1,13 @@
 ---
 name: risk-dashboard
-description: "Portfolio risk dashboard built from the user's portfolio CSVs: holdings, gross and net exposure, daily P&L, concentration, correlation heatmap, provisional VaR/ES and fixed stress scenarios, one selector across every portfolio, refreshed on a schedule. Also refreshes the risk numbers the other portfolio-risk skills read. Triggers on risk dashboard, portfolio dashboard, refresh my risk, update the risk numbers, show my books, VaR dashboard."
+description: "Portfolio risk dashboard built from the user's saved portfolios: holdings, gross and net exposure, daily P&L, concentration, correlation heatmap, provisional VaR/ES and fixed stress scenarios, one selector across every portfolio, refreshed on a schedule. Also refreshes the risk numbers the other portfolio-risk skills read. Triggers on risk dashboard, portfolio dashboard, refresh my risk, update the risk numbers, show my books, VaR dashboard."
 ---
 
 # Risk dashboard
 
-The user's LangAlpha Dashboard, made into a risk page for their books. The numbers come from one script, `refresh.py`, that reads every portfolio CSV and writes JSON; the page only draws that JSON. The other skills in this plugin read the same JSON, so this is also how the risk numbers get refreshed.
+The user's Dashboard (the page they see when they open the app), made into a risk page for their books. The numbers come from one script, `refresh.py`, that reads the user's positions (`.agents/user/profile/positions.json`) and writes JSON; the page only draws that JSON. The other skills in this plugin read the same JSON, so this is also how the risk numbers get refreshed.
 
-Read `references/conventions.md` first: where the CSVs live, their schema and the fixed parameters.
+Read `references/conventions.md` first: where positions live, their fields and the fixed parameters.
 
 ## When to use
 
@@ -17,9 +17,9 @@ Read `references/conventions.md` first: where the CSVs live, their schema and th
 
 ## Build
 
-1. **Portfolios.** List `.agents/drive/personal/portfolios/*.csv` (or `portfolios/` without a Drive). None: offer to copy `examples/portfolios/*.csv` from this skill there, or ask for the user's files. Never read the built-in holdings.
+1. **Portfolios.** Read `.agents/user/profile/positions.json`. No portfolios yet: follow `.agents/skills/import-portfolio/SKILL.md` first (the user's file, or the examples). Never read the built-in holdings.
 2. **Folder**, in this workspace, as `dashboard-page` lays it out (read `.agents/skills/dashboard-page/SKILL.md` before writing the page):
-   - `dashboard/refresh.py`: copy `scripts/refresh.py` from this skill unchanged.
+   - `dashboard/refresh.py` and `dashboard/positions.py`: copy both from this skill's `scripts/` unchanged (`positions.py` is the positions schema the server checks saves with).
    - `dashboard/kit.js`: copy `.agents/skills/dashboard-page/references/kit.js`.
    - `dashboard/index.html`: copy `assets/index.html` from this skill, then adapt it to what the user asked.
 3. **Run it** with ExecuteCode, not Bash (Bash cannot import the data tools):
@@ -28,7 +28,7 @@ Read `references/conventions.md` first: where the CSVs live, their schema and th
    import runpy; runpy.run_path("dashboard/refresh.py", run_name="__main__")
    ```
 
-   A validation error lists every bad line: show it to the user and fix the CSV with them. Don't edit `refresh.py` to get past it.
+   A validation error lists every bad position: fix it through import-portfolio with the user. Don't edit `refresh.py` to get past it. If code cannot read `.agents/user/profile/` (the file mount is not served on this computer), Read `positions.json` with the Read tool, write it to `dashboard/positions.json`, and run again; the scheduled run does the same.
 4. **Check** with Playwright against `python -m http.server` in `dashboard/`: no script errors, `data/risk.json` loads, the selector lists every portfolio plus Total.
 5. **Hand over.** Tell the user to open `dashboard/index.html` in the file panel and click the house icon, unless it is already their Dashboard.
 6. **Offer the schedule** (confirm first), following `.agents/user/automations/README.md`: `"cron_expression": "30 8,16 * * 1-5"`, `"timezone": "America/New_York"`, `"thread": "persistent"`, `"delivery": []`, instruction "Run dashboard/refresh.py with ExecuteCode. Reply with one line: done, or what failed." Say a run is missed while the computer is off.

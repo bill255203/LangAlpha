@@ -11,7 +11,7 @@ Read `.agents/skills/risk-dashboard/references/conventions.md` first.
 
 ## Inputs
 
-- The book: positions from its CSV through `refresh.py` (see `scenario-regime` for importing it), current weights from `dashboard/data/<portfolio>.json` `holdings[].weight`.
+- The book: its positions from `positions.json` through `refresh.py` (see `scenario-regime` for importing it), current weights from `dashboard/data/<portfolio>.json` `holdings[].weight`.
 - Universe: the book's equity and ETF lines (options, futures, bonds by proxy, cash and mark-only lines stay at their current exposure and are reported apart). Ask before adding names it does not hold.
 - Prices: 2 years of daily closes with `fetch_history`, the benchmark `SPY`.
 

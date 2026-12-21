@@ -13,7 +13,7 @@ Read `.agents/skills/risk-dashboard/references/conventions.md` first.
 
 Say in the first line which one you used.
 
-1. **Recorded P&L**, when the user keeps it: `.agents/drive/personal/portfolios/pnl/<portfolio>.csv` (or `portfolios/pnl/` without a Drive) with columns `date,pnl` (dollars) and optionally `strategy`. Use it as written. It sits in `pnl/` so the risk refresh does not read it as a book.
+1. **Recorded P&L**, when the user gives it: a daily P&L history they attach or keep in this workspace's `pnl/<portfolio>.csv`, with a date and a dollar P&L per day (optionally a strategy). Use it as written.
 2. **Replayed P&L** otherwise: today's holdings over the past year of daily returns, as `refresh.py` replays them for VaR (import it as `scenario-regime` shows; options revalued at today's IV). This is what the current book would have made, not what the PM made; it carries no trading. Label it "replayed, hypothetical".
 
 ## Compute, in one `execute_code` call

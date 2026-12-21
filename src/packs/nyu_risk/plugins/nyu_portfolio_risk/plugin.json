@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "nyu-portfolio-risk",
   "version": "0.1.0",
-  "description": "Portfolio risk for PMs and risk managers, built on portfolio CSVs in the Drive: a risk dashboard refreshed on a schedule, start- and end-of-day reviews, scenarios and regimes, portfolio construction and performance attribution. Every risk figure is provisional until the risk methodology is agreed.",
+  "description": "Portfolio risk for PMs and risk managers, on positions saved privately in the user's profile: import from any holdings file, a risk dashboard refreshed on a schedule, start- and end-of-day reviews, scenarios and regimes, portfolio construction and performance attribution. Every risk figure is provisional until the risk methodology is agreed.",
   "author": {
     "name": "NYU VIP Agentic AI in Risk Management"
   },
@@ -18,11 +18,30 @@
   "extensions": {
     "ai.langalpha": {
       "skills": {
-        "risk-dashboard": { "needs_servers": [], "needs_own_data": true },
-        "sod-eod-review": { "needs_servers": [], "needs_own_data": true },
-        "scenario-regime": { "needs_servers": [], "needs_own_data": true },
-        "portfolio-construction": { "needs_servers": [], "needs_own_data": true },
-        "performance-attribution": { "needs_servers": [], "needs_own_data": true }
+        "risk-dashboard": {
+          "needs_servers": [],
+          "needs_own_data": true
+        },
+        "import-portfolio": {
+          "needs_servers": [],
+          "needs_own_data": true
+        },
+        "sod-eod-review": {
+          "needs_servers": [],
+          "needs_own_data": true
+        },
+        "scenario-regime": {
+          "needs_servers": [],
+          "needs_own_data": true
+        },
+        "portfolio-construction": {
+          "needs_servers": [],
+          "needs_own_data": true
+        },
+        "performance-attribution": {
+          "needs_servers": [],
+          "needs_own_data": true
+        }
       }
     }
   }
