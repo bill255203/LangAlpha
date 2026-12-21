@@ -289,3 +289,19 @@ def test_fixed_scenarios(rf):
         if s["kind"] == "historical":
             assert date.fromisoformat(s["start"]) < date.fromisoformat(s["end"])
     assert rf.PARAMS["confidence"] == 0.99 and rf.PARAMS["lookback"] == "2y"
+
+
+def test_history_one_symbol_keeps_ticker_level(rf, monkeypatch):
+    """Current yfinance keeps the ticker level for one symbol under group_by="ticker"."""
+    import sys
+    import types
+
+    idx = pd.date_range("2026-01-02", periods=3, freq="B")
+    frames = {
+        "multi": pd.DataFrame({("SPY", "Close"): [1.0, 2.0, 3.0]}, index=idx),
+        "flat": pd.DataFrame({"Close": [1.0, 2.0, 3.0]}, index=idx),
+    }
+    for shape, frame in frames.items():
+        monkeypatch.setitem(sys.modules, "yfinance", types.SimpleNamespace(download=lambda *a, f=frame, **k: f))
+        out = rf._history_yf(["SPY"], "2026-01-01", "2026-01-10")
+        assert list(out["SPY"]) == [1.0, 2.0, 3.0], shape

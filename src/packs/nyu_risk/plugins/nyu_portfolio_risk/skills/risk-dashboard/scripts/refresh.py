@@ -902,9 +902,12 @@ def _history_yf(symbols: list[str], start: str, end: str) -> dict[str, pd.Series
         group_by="ticker",
         threads=True,
     )
+    # group_by="ticker" keeps the ticker level even for one symbol in current
+    # yfinance; older releases dropped it.
+    by_ticker = isinstance(frame.columns, pd.MultiIndex)
     for sym in symbols:
         try:
-            s = frame[sym]["Close"] if len(symbols) > 1 else frame["Close"]
+            s = frame[sym]["Close"] if by_ticker else frame["Close"]
             if isinstance(s, pd.DataFrame):
                 s = s.iloc[:, 0]
         except KeyError:
