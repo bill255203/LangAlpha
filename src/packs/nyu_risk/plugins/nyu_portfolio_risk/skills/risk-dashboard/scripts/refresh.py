@@ -525,8 +525,11 @@ def compute_portfolio(
     md: MarketData,
     params: dict[str, Any] = PARAMS,
     scenarios: list[dict[str, Any]] = SCENARIOS,
+    samples: dict[str, pd.Series] | None = None,
 ) -> dict[str, Any]:
-    """Every figure the dashboard and the review skills read, for one book."""
+    """Every figure the dashboard and the review skills read, for one book.
+    ``samples``, when given, receives the book's daily P&L replay under its
+    name: the sample VaR and ES are read from, for risk contribution."""
     bench_sym = params["benchmark"]
     conf = params["confidence"]
     min_hist = params["min_history_days"]
@@ -763,6 +766,8 @@ def compute_portfolio(
         sample = pd.concat(pnl_vectors, axis=1).fillna(0.0).sum(axis=1)
         n_obs = int(len(sample))
         var, es = historical_var_es(sample.values, conf)
+        if samples is not None:
+            samples[name] = sample
         gross_now = sum(
             abs(h["exposure"]) for h in holdings if h["exposure"] is not None
         )

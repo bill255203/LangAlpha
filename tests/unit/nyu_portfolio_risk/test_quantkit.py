@@ -93,3 +93,43 @@ def test_holding_periods(qk):
     )
     assert bool(hp.loc[("pm", "AAA"), "closed"]) and hp.loc[("pm", "AAA"), "days"] == 31
     assert not bool(hp.loc[("pm", "BBB"), "closed"])
+
+
+def test_risk_contribution_adds_up_and_finds_the_hedge(qk):
+    rng = np.random.default_rng(3)
+    mkt = rng.normal(0, 1, 500)
+    pnl = pd.DataFrame(
+        {
+            "long": 1000 * mkt + rng.normal(0, 200, 500),
+            "other": 500 * mkt + rng.normal(0, 400, 500),
+            "hedge": -600 * mkt + rng.normal(0, 100, 500),
+        }
+    )
+    out = qk.risk_contribution(pnl, 0.99)
+    books = out["books"]
+    assert sum(b["component_es"] for b in books.values()) == pytest.approx(
+        out["fund"]["es"]
+    )
+    assert sum(b["share_of_es"] for b in books.values()) == pytest.approx(1.0)
+    assert books["hedge"]["component_es"] < 0 < books["long"]["component_es"]
+    assert out["diversification"] > 0 and out["fund"]["tail_days"] == 5
+
+
+def test_allocation_weights_sum_to_one(qk):
+    pytest.importorskip("riskfolio")
+    rng = np.random.default_rng(4)
+    rets = pd.DataFrame(
+        {
+            "calm": rng.normal(0, 0.005, 300),
+            "wild": rng.normal(0, 0.02, 300),
+            "mid": rng.normal(0, 0.01, 300),
+        }
+    )
+    out = qk.allocation(rets, pd.Series({"calm": 1.0, "wild": 2.0, "mid": 1.0}))
+    assert list(out.columns) == ["current", "inverse_vol", "equal_risk", "hrp"]
+    assert np.allclose(out.sum(), 1.0, atol=1e-4)
+    # Less volatile books get more capital under every risk-based rule.
+    assert (
+        out.loc["calm", ["inverse_vol", "equal_risk"]]
+        > out.loc["wild", ["inverse_vol", "equal_risk"]]
+    ).all()

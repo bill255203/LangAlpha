@@ -12,7 +12,7 @@ from harness.agent.middleware.skills.content import resolve_skill_dir
 from harness.agent.middleware.skills.registry import builtin_skills, list_skills
 from tests.unit.nyu_portfolio_risk.conftest import PLUGIN, SCRIPT
 
-SKILLS = ["risk-dashboard", "import-portfolio", "sod-eod-review", "scenario-regime", "portfolio-construction", "performance-attribution"]
+SKILLS = ["risk-dashboard", "import-portfolio", "sod-eod-review", "scenario-regime", "portfolio-construction", "performance-attribution", "fund-oversight"]
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
 
 

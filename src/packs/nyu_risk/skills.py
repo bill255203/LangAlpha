@@ -82,4 +82,16 @@ SKILLS: tuple[PlacedSkill, ...] = (
         ),
         after="portfolio-construction",
     ),
+    PlacedSkill(
+        SkillDefinition(
+            name="fund-oversight",
+            description=(
+                "Fund-level view across PMs for risk managers and management: how much of the fund's tail risk each book carries (component ES), the diversification the books give each other, capital allocation compared by current gross, inverse volatility, equal risk contribution and HRP, and answers to management questions about the fund as a whole. Triggers on fund risk, risk by PM, who carries the risk, risk contribution, marginal risk, diversification benefit, capital allocation, reallocate capital, risk budget, how is the fund doing, management question."
+            ),
+            skill_md_path="skills/fund-oversight/SKILL.md",
+            command="fund-oversight",
+            requires=("risk-dashboard",),
+        ),
+        after="performance-attribution",
+    ),
 )

@@ -18,6 +18,7 @@ TOOLS = {
     "run_scenario",
     "get_factor_exposure",
     "get_performance",
+    "get_fund_risk",
 }
 
 

@@ -507,6 +507,70 @@ def beta_split(
     return pd.DataFrame(rows).T
 
 
+def risk_contribution(pnl: pd.DataFrame, confidence: float = 0.99) -> dict[str, Any]:
+    """How much of a fund's tail each book carries: one column of daily dollar
+    P&L a book, summed into the fund. Euler allocation of historical ES: a
+    book's component ES is minus its mean P&L on the fund's tail days (at or
+    below the fund's VaR), so the components add up to the fund's ES.
+
+    Returns {fund: {var, es, observations, tail_days}, books: {name:
+    {standalone_var, standalone_es, component_es, share_of_es, volatility}},
+    diversification}; losses positive, USD. ``diversification`` is the sum of
+    standalone ES less the fund's: what holding the books together saves. At
+    99% on two years the tail is five days or so: a coarse figure."""
+    pnl = pnl.fillna(0.0)
+    total = pnl.sum(axis=1)
+    cut = float(np.quantile(total.values, 1 - confidence))
+    tail = total <= cut
+    fund_es = float(-total[tail].mean())
+    books = {}
+    for col in pnl.columns:
+        x = pnl[col]
+        q = float(np.quantile(x.values, 1 - confidence))
+        comp = float(-x[tail].mean())
+        books[col] = {
+            "standalone_var": -q,
+            "standalone_es": float(-x[x <= q].mean()),
+            "component_es": comp,
+            "share_of_es": comp / fund_es if fund_es else float("nan"),
+            "volatility": float(x.std()),
+        }
+    return {
+        "fund": {
+            "var": -cut,
+            "es": fund_es,
+            "observations": int(len(total)),
+            "tail_days": int(tail.sum()),
+        },
+        "books": books,
+        "diversification": sum(b["standalone_es"] for b in books.values()) - fund_es,
+    }
+
+
+def allocation(rets: pd.DataFrame, gross: pd.Series | None = None) -> pd.DataFrame:
+    """Capital across books from their recorded daily returns (P&L over the
+    book's previous gross): the current share of gross when ``gross`` is given,
+    inverse volatility, equal risk contribution (riskfolio, variance) and HRP.
+    Weights sum to one per column. A comparison for the user to judge, not a
+    recommendation: it ignores mandates, capacity and expected returns."""
+    import riskfolio as rp
+
+    rets = rets.dropna(how="all").fillna(0.0)
+    out = pd.DataFrame(index=rets.columns)
+    if gross is not None:
+        out["current"] = gross.reindex(rets.columns) / gross.reindex(rets.columns).sum()
+    inv = 1 / rets.std()
+    out["inverse_vol"] = inv / inv.sum()
+    port = rp.Portfolio(returns=rets)
+    port.assets_stats(method_mu="hist", method_cov="ledoit")
+    erc = port.rp_optimization(model="Classic", rm="MV", hist=True)
+    if erc is not None:
+        out["equal_risk"] = erc["weights"]
+    if len(rets.columns) > 2:
+        out["hrp"] = hrp(rets).reindex(rets.columns).fillna(0.0)
+    return out
+
+
 def holding_periods(trades: list[history.Trade]) -> pd.DataFrame:
     """Per portfolio and instrument: first trade, last trade, number of trades,
     net quantity, and whether it is closed (net zero), from ``trades.json``."""

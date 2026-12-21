@@ -71,6 +71,12 @@ _OUT_SCENARIO = output_model(
 _OUT_FACTORS = output_model(
     "NyuGetFactorExposureOutput", envelope_schema(OBJECT, echo=_ECHO)
 )
+_OUT_FUND = output_model(
+    "NyuGetFundRiskOutput",
+    envelope_schema(
+        OBJECT, echo={"fund": described(STR, "The fund's slug; empty is every book.")}
+    ),
+)
 _OUT_PERF = output_model("NyuGetPerformanceOutput", envelope_schema(OBJECT, echo=_ECHO))
 
 Portfolio = Annotated[str, Field(examples=["total"])]
@@ -210,12 +216,16 @@ def _figures(portfolio: str) -> dict[str, Any]:
             positions = state["books"][name]
         else:
             raise KeyError(name)
-        state["results"][name] = refresh.compute_portfolio(name, positions, state["md"])
+        state["results"][name] = refresh.compute_portfolio(
+            name, positions, state["md"], samples=state.setdefault("samples", {})
+        )
     return state["results"][name]
 
 
-def _failed(e: Exception, portfolio: str | None = None) -> dict[str, Any]:
-    extra = {"portfolio": portfolio} if portfolio else {}
+def _failed(
+    e: Exception, portfolio: str | None = None, echo: str = "portfolio"
+) -> dict[str, Any]:
+    extra = {echo: portfolio} if portfolio else {}
     if isinstance(e, KeyError):
         names = sorted(_cache.get("books", {}))
         return make_error(
@@ -533,6 +543,102 @@ def get_performance(portfolio: Portfolio = "total", rf: float = 0.0) -> _OUT_PER
         return make_response(_clean(data), source=SOURCE, portfolio=target)
     except Exception as e:  # noqa: BLE001
         return _failed(e, portfolio)
+
+
+def _fund_books(state: dict[str, Any], fund: str) -> tuple[list[str], str | None]:
+    """The books of ``fund`` whose positions the reader sees, and the fund's
+    aggregate book when the reader sees only its total (management)."""
+    names, aggregate = [], None
+    for name in sorted(state["books"]):
+        of = state["meta"].get(name, {}).get("fund", "")
+        if fund and of != fund:
+            continue
+        if of and name == f"{of}-aggregate":
+            aggregate = name
+        else:
+            names.append(name)
+    return names, aggregate
+
+
+@mcp.tool(annotations=READ_ONLY)
+def get_fund_risk(fund: str = "") -> _OUT_FUND:
+    """How a fund's risk splits across its books, and how capital could be
+    split: each book's standalone and component ES (Euler, adds up to the
+    fund's ES), the diversification the fund gets, and capital weights by
+    current gross, inverse volatility, equal risk contribution and HRP.
+
+    Two bases. Positions: today's books replayed over the lookback, for books
+    whose positions the reader sees. Recorded: the books' daily P&L from
+    pnl.json; a reader who sees only a fund's total (management) gets this
+    one, with the P&L by book, and no allocation (no gross per book).
+
+    Args:
+        fund: A fund's slug as positions.json names it; "" for every book the
+            reader sees.
+
+    Returns:
+        dict: {fund, count, data, source}.
+        data: {books, positions, recorded}. positions and recorded each:
+        {fund: {var, es, observations, tail_days}, books: {name:
+        {standalone_var, standalone_es, component_es, share_of_es,
+        volatility}}, diversification} or null with ``why``; recorded also
+        has allocation: {name: {current, inverse_vol, equal_risk, hrp}} or
+        null. Losses positive, USD, 1 day at the dashboard's confidence;
+        provisional. On error: {error, detail, fund}.
+    """
+    try:
+        refresh, qk = _modules()
+        state = _book()
+        fund = fund.strip().lower()
+        names, aggregate = _fund_books(state, fund)
+        if not names and not aggregate:
+            raise _NoData(f"no books in fund {fund!r}" if fund else "no books")
+        conf = refresh.PARAMS["confidence"]
+        pd = qk.pd
+        data: dict[str, Any] = {"books": names or [aggregate]}
+
+        if len(names) > 1:
+            for n in names:
+                _figures(n)
+            samples = state["samples"]
+            frame = pd.DataFrame({n: samples[n] for n in names if n in samples})
+            data["positions"] = qk.risk_contribution(frame, conf)
+        else:
+            data["positions"] = None
+            data["why_no_positions"] = (
+                "you see this fund's total only, not its books' positions"
+                if aggregate and not names
+                else "one book: nothing to split"
+            )
+
+        data["recorded"] = None
+        path = _profile_file("pnl.json")
+        if path is not None:
+            hist = sys.modules["history"]
+            frames = {
+                b.name: qk.pnl_frame(b)
+                for b in hist.parse_pnl(json.loads(path.read_text(encoding="utf-8")))
+            }
+            own = [n for n in names if n in frames]
+            if len(own) > 1:
+                pnl = pd.DataFrame({n: frames[n]["pnl"] for n in own}).dropna(how="all")
+                rets = pd.DataFrame({n: frames[n]["ret"] for n in own})
+                gross = pd.Series(
+                    {n: frames[n]["gross"].dropna().iloc[-1] for n in own}
+                )
+                rec = qk.risk_contribution(pnl, conf)
+                rec["allocation"] = qk.allocation(rets, gross).to_dict("index")
+                data["recorded"] = rec
+            elif aggregate in frames:
+                f = frames[aggregate]
+                cols = [c for c in f.columns if c not in ("gross", "pnl", "ret")]
+                if len(cols) > 1:
+                    rec = qk.risk_contribution(f[cols].dropna(how="all"), conf)
+                    rec["allocation"] = None
+                    data["recorded"] = rec
+        return make_response(_clean(data), source=SOURCE, fund=fund)
+    except Exception as e:  # noqa: BLE001
+        return _failed(e, fund, "fund")
 
 
 if __name__ == "__main__":
