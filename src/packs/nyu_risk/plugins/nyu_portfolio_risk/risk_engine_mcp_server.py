@@ -1,0 +1,539 @@
+"""NYU risk engine MCP server: the risk figures of the user's saved portfolios.
+
+One engine: the tools call the risk-dashboard skill's ``refresh.py`` (VaR/ES,
+exposure, Greeks, stress, factor exposure) and ``quantkit.py`` (performance on
+recorded P&L), the same code the dashboard and the other risk skills run, so
+a figure from a tool and the same figure on the dashboard agree.
+
+Only this file reaches the computer's server folder, so the engine is read
+from where the skill is installed: ``NYU_RISK_ENGINE_DIR``, else
+``.agents/skills/risk-dashboard/scripts`` of the current or any workspace on
+the computer, else the skill beside this file (the server's own tree). The
+positions, trades and P&L are the profile folder's files, the same for every
+workspace of the computer's owner.
+
+Tools:
+- list_portfolios: the saved books with their fund, PM and size
+- get_risk: exposure, VaR/ES, concentration, Greeks and data gaps of one book or all
+- get_stress: the fixed stress scenarios
+- run_scenario: one ad-hoc scenario (equity shock, rates shock or a historical window)
+- get_factor_exposure: Fama-French five factors and momentum
+- get_performance: return, Sharpe, drawdowns and beta/alpha split of recorded P&L
+"""
+
+from __future__ import annotations
+
+try:
+    from _bootstrap import MCPServer  # script launch: mcp_servers/ is sys.path[0]
+except ModuleNotFoundError:  # imported as a package module (tests)
+    from mcp_servers._bootstrap import MCPServer
+
+import hashlib
+import importlib
+import json
+import math
+import os
+import sys
+import threading
+from datetime import date
+from pathlib import Path
+from typing import Annotated, Any, Optional
+
+from pydantic import Field
+
+from mcp_servers._envelope import make_error, make_response
+from mcp_servers._inputs import READ_ONLY
+from mcp_servers._schemas import (
+    OBJECT,
+    RECORDS,
+    STR,
+    described,
+    envelope_schema,
+    output_model,
+)
+
+SOURCE = "nyu-risk-engine"
+PROFILE = ".agents/user/profile"
+SKILL_SCRIPTS = ".agents/skills/risk-dashboard/scripts"
+ENGINE_FILES = ("refresh.py", "positions.py", "history.py", "quantkit.py")
+
+mcp = MCPServer("NyuRiskEngineMCP")
+
+_ECHO = {
+    "portfolio": described(STR, "The book the figures are for; total is every book.")
+}
+_OUT_LIST = output_model("NyuListPortfoliosOutput", envelope_schema(RECORDS))
+_OUT_RISK = output_model("NyuGetRiskOutput", envelope_schema(OBJECT, echo=_ECHO))
+_OUT_STRESS = output_model("NyuGetStressOutput", envelope_schema(RECORDS, echo=_ECHO))
+_OUT_SCENARIO = output_model(
+    "NyuRunScenarioOutput", envelope_schema(OBJECT, echo=_ECHO)
+)
+_OUT_FACTORS = output_model(
+    "NyuGetFactorExposureOutput", envelope_schema(OBJECT, echo=_ECHO)
+)
+_OUT_PERF = output_model("NyuGetPerformanceOutput", envelope_schema(OBJECT, echo=_ECHO))
+
+Portfolio = Annotated[str, Field(examples=["total"])]
+
+
+# ---------------------------------------------------------------------------
+# Finding the engine and the data
+# ---------------------------------------------------------------------------
+
+
+def _roots() -> list[Path]:
+    """The current workspace first, then every workspace on the computer."""
+    out = [Path.cwd()]
+    computer = Path(__file__).resolve().parent.parent  # <root>/mcp_servers/this.py
+    try:
+        out += sorted(
+            p
+            for p in computer.iterdir()
+            if p.is_dir() and not p.name.startswith(("_", "."))
+        )
+    except OSError:
+        pass
+    return out
+
+
+def _engine_dir() -> Path | None:
+    env = os.environ.get("NYU_RISK_ENGINE_DIR")
+    candidates = [Path(env)] if env else []
+    candidates += [r / SKILL_SCRIPTS for r in _roots()]
+    candidates.append(Path(__file__).resolve().parent / "skills/risk-dashboard/scripts")
+    for c in candidates:
+        if all((c / f).is_file() for f in ENGINE_FILES):
+            return c
+    return None
+
+
+def _profile_file(name: str) -> Path | None:
+    for r in _roots():
+        p = r / PROFILE / name
+        try:
+            if p.is_file():
+                return p
+        except OSError:  # a mount that is not served answers EIO
+            continue
+    return None
+
+
+_lock = threading.Lock()
+_engine: dict[str, Any] = {}
+_cache: dict[str, Any] = {}
+
+
+def _modules() -> tuple[Any, Any]:
+    """``refresh`` and ``quantkit``, imported once from the engine folder."""
+    with _lock:
+        if not _engine:
+            where = _engine_dir()
+            if where is None:
+                raise LookupError(
+                    "the risk engine scripts are not on this computer: install the "
+                    "nyu-portfolio-risk plugin's risk-dashboard skill"
+                )
+            sys.path.insert(0, str(where))
+            _engine["refresh"] = importlib.import_module("refresh")
+            _engine["quantkit"] = importlib.import_module("quantkit")
+            _engine["positions"] = importlib.import_module("positions")
+            _engine["dir"] = str(where)
+        return _engine["refresh"], _engine["quantkit"]
+
+
+def _clean(obj: Any) -> Any:
+    """JSON-safe: NaN and infinity as null, dates as ISO strings, numpy as float."""
+    if isinstance(obj, dict):
+        return {str(k): _clean(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_clean(v) for v in obj]
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, date):
+        return obj.isoformat()
+    if hasattr(obj, "item"):  # numpy scalar
+        return _clean(obj.item())
+    return obj
+
+
+class _NoData(Exception):
+    pass
+
+
+def _book() -> dict[str, Any]:
+    """The saved positions, their market data and every book's figures,
+    computed once per version of the file and day."""
+    refresh, _ = _modules()
+    path = _profile_file("positions.json")
+    if path is None:
+        raise _NoData(
+            "no saved portfolios: import one first (the import-portfolio skill)"
+        )
+    text = path.read_text(encoding="utf-8")
+    key = hashlib.sha256(text.encode()).hexdigest() + date.today().isoformat()
+    with _lock:
+        if _cache.get("key") == key:
+            return _cache
+    payload = json.loads(text)
+    books, expired = _engine["positions"].parse_book(payload, today=date.today())
+    books = {n: ps for n, ps in books.items() if ps}
+    if not books:
+        raise _NoData("every saved position has expired")
+    everything = [p for ps in books.values() for p in ps]
+    md = refresh.fetch_market_data(everything)
+    meta = _engine["positions"].book_meta(payload)
+    access = {e.get("name"): e.get("access", "write") for e in payload["portfolios"]}
+    with _lock:
+        _cache.clear()
+        _cache.update(
+            key=key,
+            books=books,
+            expired=expired,
+            md=md,
+            meta=meta,
+            access=access,
+            results={},
+        )
+    return _cache
+
+
+def _figures(portfolio: str) -> dict[str, Any]:
+    refresh, _ = _modules()
+    state = _book()
+    name = portfolio.strip().lower() or "total"
+    if name not in state["results"]:
+        if name == "total":
+            positions = refresh._distinct(
+                [p for ps in state["books"].values() for p in ps]
+            )
+        elif name in state["books"]:
+            positions = state["books"][name]
+        else:
+            raise KeyError(name)
+        state["results"][name] = refresh.compute_portfolio(name, positions, state["md"])
+    return state["results"][name]
+
+
+def _failed(e: Exception, portfolio: str | None = None) -> dict[str, Any]:
+    extra = {"portfolio": portfolio} if portfolio else {}
+    if isinstance(e, KeyError):
+        names = sorted(_cache.get("books", {}))
+        return make_error(
+            "not_found",
+            f"no portfolio {e.args[0]!r}; saved: {', '.join(names)} or total",
+            **extra,
+        )
+    if isinstance(e, (_NoData, LookupError)):
+        return make_error("not_found", str(e), **extra)
+    problems = getattr(e, "problems", None)
+    if problems:
+        return make_error(
+            "invalid_argument",
+            "positions.json: " + "; ".join(f"{w}: {m}" for w, m in problems[:5]),
+            **extra,
+        )
+    return make_error("upstream_error", f"{type(e).__name__}: {str(e)[:300]}", **extra)
+
+
+# ---------------------------------------------------------------------------
+# Tools
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool(annotations=READ_ONLY)
+def list_portfolios() -> _OUT_LIST:
+    """The user's saved portfolios (books), read from their profile; no market data.
+
+    Returns:
+        dict: {count, data, source, expired}.
+        data: list of {name, fund, pm, benchmark, access, positions, by_type}
+        in name order; access is "read" for a book the user may only read;
+        by_type counts positions per instrument type. expired lists expired
+        options left out of every figure. On error: {error, detail}.
+    """
+    try:
+        refresh, _ = _modules()
+        path = _profile_file("positions.json")
+        if path is None:
+            raise _NoData(
+                "no saved portfolios: import one first (the import-portfolio skill)"
+            )
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        books, expired = _engine["positions"].parse_book(payload, today=date.today())
+        meta = _engine["positions"].book_meta(payload)
+        access = {
+            e.get("name"): e.get("access", "write") for e in payload["portfolios"]
+        }
+        rows = []
+        for name in sorted(books):
+            by_type: dict[str, int] = {}
+            for p in books[name]:
+                by_type[p.instrument_type] = by_type.get(p.instrument_type, 0) + 1
+            m = meta.get(name, {})
+            rows.append(
+                {
+                    "name": name,
+                    "fund": m.get("fund"),
+                    "pm": m.get("pm"),
+                    "benchmark": m.get("benchmark", "SPY"),
+                    "access": access.get(name, "write"),
+                    "positions": len(books[name]),
+                    "by_type": by_type,
+                }
+            )
+        return make_response(rows, source=SOURCE, expired=expired)
+    except Exception as e:  # noqa: BLE001
+        return _failed(e)
+
+
+@mcp.tool(annotations=READ_ONLY)
+def get_risk(portfolio: Portfolio = "total", holdings: bool = False) -> _OUT_RISK:
+    """Risk of one saved book, or "total" for every book netted: exposure, VaR/ES,
+    concentration, Greeks and data gaps, at the last close. Provisional parameters.
+
+    Args:
+        portfolio: A book name from list_portfolios, or "total".
+        holdings: True adds every position's row; else the 10 largest by |exposure|.
+
+    Returns:
+        dict: {portfolio, count, data, source}.
+        data: {summary, var, greeks, by_strategy, by_theme, holdings, params, gaps}.
+        summary: gross/net/long/short/beta-adjusted exposure, market value,
+        top-5 weight, effective N, 1-day P&L, prices_as_of; USD. var: 99% 1-day
+        historical VaR and ES of today's book replayed over 2y, positive = loss.
+        holdings rows: key, exposure, weight, beta, pnl_1d, Greeks for options.
+        On error: {error, detail, portfolio}.
+    """
+    try:
+        f = _figures(portfolio)
+        rows = f["holdings"]
+        if not holdings:
+            rows = sorted(rows, key=lambda h: -abs(h.get("exposure") or 0))[:10]
+        data = {
+            k: f[k]
+            for k in (
+                "summary",
+                "var",
+                "greeks",
+                "by_strategy",
+                "by_theme",
+                "params",
+                "gaps",
+            )
+        }
+        data["holdings"] = rows
+        return make_response(
+            _clean(data), source=SOURCE, portfolio=f["portfolio"], count=len(rows)
+        )
+    except Exception as e:  # noqa: BLE001
+        return _failed(e, portfolio)
+
+
+@mcp.tool(annotations=READ_ONLY)
+def get_stress(portfolio: Portfolio = "total") -> _OUT_STRESS:
+    """The fixed stress scenarios on today's book: 2008, 2020, 2022 replayed at
+    each holding's own returns, rates +100bp and equities -20%. Provisional.
+
+    Args:
+        portfolio: A book name from list_portfolios, or "total".
+
+    Returns:
+        dict: {portfolio, count, data, source}.
+        data: list of {id, name, kind, pnl, worst_positions, beta_proxied,
+        excluded, benchmark_move?} in the fixed order; pnl in USD, negative =
+        loss; worst_positions: up to 5 {key, move, pnl, method}.
+        On error: {error, detail, portfolio}.
+    """
+    try:
+        f = _figures(portfolio)
+        return make_response(
+            _clean(f["stress"]), source=SOURCE, portfolio=f["portfolio"]
+        )
+    except Exception as e:  # noqa: BLE001
+        return _failed(e, portfolio)
+
+
+@mcp.tool(annotations=READ_ONLY)
+def run_scenario(
+    portfolio: Portfolio = "total",
+    equity_shock_pct: Optional[float] = None,
+    rates_shock_bp: Optional[float] = None,
+    start: Optional[str] = None,
+    end: Optional[str] = None,
+    label: Optional[str] = None,
+) -> _OUT_SCENARIO:
+    """P&L of today's book under one ad-hoc scenario. Give exactly one of:
+    equity_shock_pct (each holding moves beta x shock), rates_shock_bp (duration),
+    or start and end (a historical window replayed at each holding's returns).
+
+    Args:
+        portfolio: A book name from list_portfolios, or "total".
+        equity_shock_pct: Equity move in percent, e.g. -10 for a 10% fall.
+        rates_shock_bp: Parallel rates move in basis points, e.g. 50.
+        start: Window start YYYY-MM-DD, with end.
+        end: Window end YYYY-MM-DD.
+        label: Name for the scenario.
+
+    Returns:
+        dict: {portfolio, count, data, source}.
+        data: {name, kind, pnl, worst_positions, beta_proxied, excluded,
+        benchmark_move?}; pnl in USD, negative = loss. On error: {error, detail, portfolio}.
+    """
+    given = [
+        equity_shock_pct is not None,
+        rates_shock_bp is not None,
+        bool(start or end),
+    ]
+    if sum(given) != 1 or (given[2] and not (start and end)):
+        return make_error(
+            "invalid_argument",
+            "give exactly one of equity_shock_pct, rates_shock_bp, or start and end",
+            portfolio=portfolio,
+        )
+    try:
+        refresh, _ = _modules()
+        state = _book()
+        if equity_shock_pct is not None:
+            s = {
+                "id": "custom",
+                "kind": "equity_shock",
+                "shock": equity_shock_pct / 100.0,
+            }
+            s["name"] = label or f"Equities {equity_shock_pct:+g}%"
+        elif rates_shock_bp is not None:
+            s = {"id": "custom", "kind": "rates_shock", "shock_bp": rates_shock_bp}
+            s["name"] = label or f"Rates {rates_shock_bp:+g}bp"
+        else:
+            date.fromisoformat(start), date.fromisoformat(end)
+            s = {"id": "custom", "kind": "historical", "start": start, "end": end}
+            s["name"] = label or f"{start} to {end}"
+        target = portfolio.strip().lower() or "total"
+        if target == "total":
+            positions = refresh._distinct(
+                [p for ps in state["books"].values() for p in ps]
+            )
+        elif target in state["books"]:
+            positions = state["books"][target]
+        else:
+            raise KeyError(target)
+        md = state["md"]
+        if s["kind"] == "historical":
+            from datetime import timedelta
+
+            bench = refresh.PARAMS["benchmark"]
+            syms = sorted(
+                {p.price_symbol for p in positions if p.price_symbol} | {bench}
+            )
+            w_end = (date.fromisoformat(end) + timedelta(days=1)).isoformat()
+            window = refresh.pd.DataFrame(
+                refresh.fetch_history(syms, start, w_end, tools_first=False)
+            ).sort_index()
+            md = refresh.MarketData(
+                **{**md.__dict__, "windows": {**md.windows, "custom": window}}
+            )
+        out = refresh.compute_portfolio(target, positions, md, scenarios=[s])
+        return make_response(_clean(out["stress"][0]), source=SOURCE, portfolio=target)
+    except ValueError as e:
+        return make_error("invalid_argument", str(e)[:300], portfolio=portfolio)
+    except Exception as e:  # noqa: BLE001
+        return _failed(e, portfolio)
+
+
+@mcp.tool(annotations=READ_ONLY)
+def get_factor_exposure(portfolio: Portfolio = "total") -> _OUT_FACTORS:
+    """Fama-French five factors and momentum regressed on today's book replayed
+    over 2y: betas, dollar exposure, t-stats, R² and alpha. The factor library
+    runs about two months behind; end says through when.
+
+    Args:
+        portfolio: A book name from list_portfolios, or "total".
+
+    Returns:
+        dict: {portfolio, count, data, source}.
+        data: {betas, dollar_exposure, t_stats, alpha_annual, alpha_t, r2,
+        observations, start, end, model}; keys of betas: Mkt-RF, SMB, HML, RMW,
+        CMA, Mom. |t| under 2 is noise. On error: {error, detail, portfolio}.
+    """
+    try:
+        f = _figures(portfolio)
+        if not f.get("factors"):
+            return make_error(
+                "upstream_error",
+                "the factor library could not be reached, or too little history",
+                portfolio=portfolio,
+            )
+        return make_response(
+            _clean(f["factors"]), source=SOURCE, portfolio=f["portfolio"]
+        )
+    except Exception as e:  # noqa: BLE001
+        return _failed(e, portfolio)
+
+
+@mcp.tool(annotations=READ_ONLY)
+def get_performance(portfolio: Portfolio = "total", rf: float = 0.0) -> _OUT_PERF:
+    """Performance of recorded daily P&L (pnl.json), not a replay: return,
+    volatility, Sharpe, Sortino, drawdowns, hit rate, alpha and beta to the
+    benchmark, and each strategy's P&L split into beta and residual.
+
+    Args:
+        portfolio: A book with recorded P&L, or "total" for all of them summed.
+        rf: Annual risk-free rate as a decimal, e.g. 0.04.
+
+    Returns:
+        dict: {portfolio, count, data, source}.
+        data: {days, start, end, pnl, stats, by_strategy}. stats: cagr,
+        volatility, sharpe, sortino, max_drawdown, win_rate, payoff_ratio,
+        profit_factor, alpha, beta, worst_drawdowns. by_strategy: {name: {pnl,
+        beta_pnl, residual, residual_t, beta, pnl_per_risk}}; USD. Returns are
+        P&L over the previous day's gross. On error: {error, detail, portfolio}.
+    """
+    try:
+        _, qk = _modules()
+        path = _profile_file("pnl.json")
+        if path is None:
+            raise _NoData(
+                "no recorded P&L: import a P&L history (the import-portfolio skill)"
+            )
+        hist = sys.modules["history"]
+        books = hist.parse_pnl(json.loads(path.read_text(encoding="utf-8")))
+        target = portfolio.strip().lower() or "total"
+        frames = {b.name: qk.pnl_frame(b) for b in books}
+        if not frames:
+            raise _NoData("no recorded P&L")
+        if target == "total":
+            pd = qk.pd
+            pnl = pd.concat({n: f["pnl"] for n, f in frames.items()}, axis=1).sum(
+                axis=1, min_count=1
+            )
+            gross = pd.concat({n: f["gross"] for n, f in frames.items()}, axis=1).sum(
+                axis=1, min_count=1
+            )
+            strat = pd.DataFrame({n: f["pnl"] for n, f in frames.items()})
+            f = pd.DataFrame({"pnl": pnl, "gross": gross})
+            prev = f["gross"].shift(1)
+            f["ret"] = (f["pnl"] / prev).where(prev > 0)
+        elif target in frames:
+            f = frames[target]
+            strat = f[[c for c in f.columns if c not in ("gross", "pnl", "ret")]]
+        else:
+            raise _NoData(
+                f"no recorded P&L for {target!r}; recorded: {', '.join(sorted(frames))} or total"
+            )
+        f = f[f["gross"].shift(1) > 0]
+        strat = strat.loc[f.index]
+        bench = qk.closes(["SPY"], f.index[0].date().isoformat())["SPY"].pct_change()
+        data = {
+            "days": int(len(f)),
+            "start": f.index[0].date().isoformat(),
+            "end": f.index[-1].date().isoformat(),
+            "pnl": float(f["pnl"].sum()),
+            "stats": qk.performance(f["ret"], bench, rf=rf),
+            "by_strategy": qk.beta_split(strat, f["gross"], bench).to_dict("index"),
+        }
+        return make_response(_clean(data), source=SOURCE, portfolio=target)
+    except Exception as e:  # noqa: BLE001
+        return _failed(e, portfolio)
+
+
+if __name__ == "__main__":
+    mcp.run(transport="stdio")

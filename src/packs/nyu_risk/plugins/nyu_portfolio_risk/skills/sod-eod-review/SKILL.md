@@ -5,7 +5,7 @@ description: "Start-of-day or end-of-day review of the user's portfolios from th
 
 # Start / end of day review
 
-A two-minute read for a PM before the open or after the close. Numbers first, events second, suggestions last. It reads the risk numbers `refresh.py` wrote; it never recomputes them.
+A two-minute read for a PM before the open or after the close. Numbers first, events second, suggestions last. It reads the risk numbers `refresh.py` wrote, or the risk engine's tools (`get_risk`, `get_stress`), which compute the same ones; it never recomputes them.
 
 Read `.agents/skills/risk-dashboard/references/conventions.md` for the parameters and the rules on numbers.
 

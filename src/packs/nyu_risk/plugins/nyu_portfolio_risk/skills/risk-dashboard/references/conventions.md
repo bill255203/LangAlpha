@@ -54,7 +54,8 @@ An option past its expiry may stay saved; `refresh.py` leaves it out and lists i
 
 ## Shared functions and data
 
-- Analysis goes through `dashboard/quantkit.py` (construction, regimes, performance, beta split, factor exposure), never a fresh implementation, so two runs give one answer. A method it lacks: write it there as a function, then use it.
+- **Risk figures come from the risk engine** (the `nyu_risk_engine` server; in code `from tools.nyu_risk_engine import get_risk, get_stress, run_scenario, get_factor_exposure, get_performance, list_portfolios`): exposure, VaR/ES, Greeks, the fixed stress scenarios, an ad-hoc equity, rates or historical-window scenario, factor exposure, and performance of recorded P&L, for one book or `"total"`. It runs `refresh.py` and `quantkit.py`, so its figures are the dashboard's; quote them, never recompute them. Read the dashboard's JSON instead only when it is current and the engine is not offered.
+- Analysis the engine lacks goes through `dashboard/quantkit.py` (construction, regimes, performance, beta split, factor exposure), never a fresh implementation, so two runs give one answer. A method it lacks: write it there as a function, then use it.
 - Factor exposure: Fama-French five factors and momentum, daily, from the Kenneth French data library (no key; about two months behind). `refresh.py` writes each book's betas, dollar exposure and t-stats under `factors`.
 - Macro: the platform's macro tool (`tools.macro`: economic calendar, indicators, Treasury rates; needs the FMP key). FRED through `qk.fred` only with `FRED_API_KEY`; FRED refuses automated CSV downloads.
 

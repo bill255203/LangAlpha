@@ -27,7 +27,8 @@ def test_manifest():
     assert manifest["$schema"].endswith("/1.0.0/plugin.schema.json")
     assert manifest["name"] == "nyu-portfolio-risk"
     assert manifest["version"] == "0.1.0"
-    assert not (PLUGIN / "mcp.json").exists(), "skills only, no MCP server"
+    servers = json.loads((PLUGIN / "mcp.json").read_text())["mcpServers"]
+    assert list(servers) == ["nyu_risk_engine"], "one server, the risk engine"
     declared = manifest["extensions"]["ai.langalpha"]["skills"]
     assert sorted(declared) == sorted(SKILLS)
     assert sorted(p.name for p in (PLUGIN / "skills").iterdir() if p.is_dir()) == sorted(SKILLS)

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "nyu_risk_engine": {
+      "type": "stdio",
+      "command": "uv",
+      "args": [
+        "run",
+        "python",
+        "src/packs/nyu_risk/plugins/nyu_portfolio_risk/risk_engine_mcp_server.py"
+      ],
+      "env": {}
+    }
+  }
+}

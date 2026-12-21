@@ -18,7 +18,7 @@ Say in the first line which one you used.
 
 ## Compute, in one `execute_code` call
 
-Use `dashboard/quantkit.py`, so the figures match every other run:
+For a book with recorded P&L, or `"total"`, the risk engine's `get_performance(portfolio, rf=rf)` returns the stats and the beta/residual split by strategy below in one call; quote it. For anything more (by position, per regime, factor regression on the P&L, holding periods), use `dashboard/quantkit.py`, so the figures match every other run:
 
 ```python
 import sys; sys.path.insert(0, "dashboard")

@@ -30,6 +30,7 @@ Report `stress[]` as written: name, P&L, P&L over gross, the five worst position
 
 When the user names a crisis or period (1987, LTCM 1998, dot-com, 2011 US downgrade, 2015 CNY devaluation, Volmageddon Feb 2018, SVB March 2023), you may find its dates yourself, from what you know or a web search; state the dates you used and their source, and label the result ad hoc.
 
+- An equity shock, a parallel rates shock or a historical window: `run_scenario(portfolio, equity_shock_pct=..., rates_shock_bp=..., or start=..., end=..., label=...)` from the risk engine, which applies the fixed scenarios' method below. Use the code below only for what it does not take.
 - Historical: `fetch_history` of every `price_symbol` over the window, `window_return` per position; a name with no data moves by its beta to SPY times SPY's move, listed as proxied. Options: revalue with `bs_price` at the moved spot and today's `iv`.
 - Hypothetical: a shock the user states (oil +30%, USD +5%, credit spreads +150bp). Map it to a factor with a clear series (oil `CL=F`, dollar `UUP`, credit `HYG` vs `IEF`), regress each position's daily returns on that factor over the 2-year lookback, and apply beta × shock. Print the betas you used.
 - Correlation shift: compare the correlation of the largest positions in the window with `correlation` in the JSON; name the pairs that moved more than 0.3.
