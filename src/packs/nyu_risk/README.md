@@ -8,6 +8,19 @@ Portfolio risk for PMs and risk managers, as one pack:
 
 No MCP server and no routes; the quant packages are in the base sandbox image (`DEFAULT_DEPENDENCIES`, `Dockerfile.sandbox`). Positions get in through the `import-portfolio` skill (any file the user attaches, or the examples).
 
+## What you can ask
+
+| Skill | Example questions |
+|---|---|
+| `import-portfolio` | "Here are my holdings" (attach a CSV, Excel, PDF or screenshot); "change AAPL to 2,000 shares"; "delete pm_macro" |
+| `risk-dashboard` | "Build / refresh my risk page"; "refresh it every day after the close"; "use 95% VaR" |
+| `sod-eod-review` | "Start-of-day risk check"; "end-of-day review: what needs attention?" (limit breaches, biggest P&L movers, data gaps) |
+| `scenario-regime` | "What if 2008 happened again?"; "rates +100bp"; "oil +30%"; "are we in a high-volatility regime?" |
+| `portfolio-construction` | "Optimise pm_equity"; "Black-Litterman with NVDA at 15% a year"; "what are the HRP weights?" (suggestions only, never orders) |
+| `performance-attribution` | "How has this book done?"; "Sharpe and max drawdown?"; "was it beta or alpha?"; "which strategy made the most?" |
+
+The dashboard shows risk only (exposure, concentration, correlation, VaR/ES, Greeks, stress, data gaps); return analysis is asked for through `performance-attribution`.
+
 ## Turning it on
 
 The committed `config.yaml` stays the upstream default (finance alone), so a deployment turns this pack on with its `APP_ENV` overlay, which replaces the list:
