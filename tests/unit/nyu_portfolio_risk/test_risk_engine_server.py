@@ -238,3 +238,45 @@ def test_optimize_book_never_loosens_a_cap(engine, monkeypatch):
     d = server.optimize_book("eq", rf=0.04)["data"]
     for m in ("black_litterman", "hrp", "min_cvar"):
         assert "error" in d["methods"][m], (m, d["methods"][m])
+
+
+def test_it_starts_the_way_the_backend_launches_it(tmp_path):
+    """Launched as mcp.json says (a script, its bundle as sys.path[0], no
+    repo root on the path), it imports and lists its tools over stdio."""
+    import os
+    import subprocess
+    import sys
+    import threading
+
+    root = PLUGIN.parents[4]
+    args = json.loads((PLUGIN / "mcp.json").read_text())["mcpServers"]["nyu_risk_engine"]["args"]
+    script = root / args[2]
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    msgs = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+    ]
+    log = tmp_path / "stderr.txt"
+    with log.open("w") as err, subprocess.Popen(
+        [sys.executable, str(script)], cwd=tmp_path, env=env, text=True,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err,
+    ) as proc:
+        # stdin stays open until the answer: closing it ends the server, which
+        # may then exit before it has replied.
+        timer = threading.Timer(60, proc.kill)
+        timer.start()
+        try:
+            try:
+                proc.stdin.write("".join(json.dumps(m) + "\n" for m in msgs))
+                proc.stdin.flush()
+            except BrokenPipeError:
+                pass  # it died at import: its stderr says why, below
+            replies = (json.loads(line) for line in proc.stdout if line.strip().startswith("{"))
+            listed = next((r for r in replies if r.get("id") == 2), None)
+        finally:
+            timer.cancel()
+            proc.kill()
+    assert listed, log.read_text()[-2000:]
+    assert {t["name"] for t in listed["result"]["tools"]} == TOOLS
