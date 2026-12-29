@@ -9,7 +9,7 @@ after the risk limits allow it.
     lots = ledger.build(history.load_trades())          # (book, instrument) -> Lot
     rows = ledger.mark(lots, {"NVDA": 124.1})            # with unrealised P&L
     diffs = ledger.reconcile(lots, books)                # trades vs positions.json
-    ledger.record_fill({...}, check=limits_check)        # both files, or nothing
+    ledger.record_fill({...}, check=None)                # approved fill: both files, or nothing
 
 Cost is average cost: buys add at their price, a sale realises against the
 average, a trade through zero opens the rest at its own price. Fees are kept

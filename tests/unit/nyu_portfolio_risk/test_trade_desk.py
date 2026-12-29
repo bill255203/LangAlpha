@@ -224,6 +224,7 @@ async def test_the_tool_asks_the_person_and_writes_an_approval(tool_env):
     assert request["type"] == "ask_user_question" and request["options"] == [approvals.APPROVE, approvals.REJECT]
     assert "SIMULATED" in request["question"] and "BUY 632 NVDA" in request["question"] and "broker" in request["question"]
     assert reply["approved"] and reply["fill_id"].startswith("sim-")
+    assert "check=None" in reply["next"], "the limits were checked before asking, not again"
     assert reply["fill"] == {"portfolio": "eq", "symbol": "NVDA", "instrument_type": "equity",
                              "quantity": 632, "price": 124.1, "fill_id": reply["fill_id"]}
     row = conn.table[reply["fill_id"]]

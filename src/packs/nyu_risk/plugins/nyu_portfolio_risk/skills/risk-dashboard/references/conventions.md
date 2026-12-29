@@ -39,22 +39,11 @@ Read both with code, never whole into the conversation (each up to 240 KB): `sys
 
 `trades.json` is the record of fills; `ledger.py` turns it into what each book holds at average cost, with realised P&L (net of fees) and unrealised P&L at the last close. Read it through the engine's `get_ledger(book)`, which also lists `reconcile` (where `positions.json` is not the fills' sum: report it, never fix it by editing either file) and `duplicates` (alike trades without a `fill_id`: likely one fill entered twice; ask). A `fill_id` may appear once per book; the server refuses a second.
 
-A new fill is recorded only as a simulated fill in the person's own files, never an order, and only after the person approves it in the chat with `approve_simulated_fill` (main agent only; see the trade-desk skill): record it under the `fill_id` that returns, with the symbol, quantity and price approved, or the server refuses the save. `ledger.record_fill(fill, check=...)` runs the risk limits first, then writes `trades.json` and `positions.json` together (a refused positions save puts the trades back). Use the check from "Risk limits". A blocked fill writes nothing: say which limit and why. Daily P&L (`pnl.json`) stays imported history; the ledger's P&L is since the first fill.
+A new fill is recorded only as a simulated fill in the person's own files, never an order, and only after the person approves it in the chat with `approve_simulated_fill` (main agent only; see the trade-desk skill): record it under the `fill_id` that returns, with the symbol, quantity and price approved, or the server refuses the save. The limits are checked once, before the person is asked (the approval tool refuses a blocked fill unasked); after approval, record it with `ledger.record_fill(fill, check=None)`, which writes `trades.json` and `positions.json` together (a refused positions save puts the trades back). Don't check the limits again at recording. Daily P&L (`pnl.json`) stays imported history; the ledger's P&L is since the first fill.
 
 ## Risk limits
 
 Limits are shares of a book's NAV with a warn and a block level: `var_99_1d`, `single_name` (a stock with its options), `sector_net` (by `theme`), `gross`, `net`, `stress_loss`, `drawdown`. A fund sets them, and a book its own on top, in `funds.json` (`limits` and the book's `nav`; admins and the risk role write them). Unset, `limits.py`'s defaults stand and are provisional (暫定); without a `nav`, gross exposure stands in and the engine says so. Quote `check_limits(book)` from the engine, never your own thresholds. Given a trade, it returns the limits after it and `verdict.decision`: `block` (a limit past block got worse, or new risk past the drawdown block), `warn`, or `ok`. `single_name` and `sector_net` are judged on the traded name (with its options) and its themes too, not only on the book's largest, so a book already past a limit in one name can't grow another past it. A trade that reduces a breach is allowed. A limit that can't be measured (no VaR; no recorded daily P&L for the drawdown) shows `unknown` and gives a warning on a trade that adds risk: say so, never read it as fine. `limits.sizing` is how the trader sizes a proposal (risk per trade, stop in daily standard deviations, window); its position cap is the single-name block level.
-
-```python
-from tools.nyu_risk_engine import check_limits
-def limits_check(trade, theme):
-    r = check_limits(trade.portfolio, symbol=trade.symbol, quantity=trade.quantity, price=trade.price,
-                     instrument_type=trade.instrument_type, theme=theme, strike=trade.strike,
-                     expiry=trade.expiry.isoformat() if trade.expiry else "", right=trade.right or "",
-                     underlying=trade.underlying or "", multiplier=trade.multiplier)
-    if "error" in r: return {"decision": "block", "reasons": [r["detail"]], "warnings": []}
-    return r["data"]["verdict"]
-```
 
 ## Position fields
 

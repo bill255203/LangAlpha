@@ -11,7 +11,7 @@ One name and one book in; out comes a simulated fill the person approved, record
 2. **Risk manager reviews** (subagent `risk-manager`): `check_limits` before and after; approve, resize down, or reject.
 3. **Fixed checks** (the workflow's own code): the review can't raise the size, approve must keep it, nothing at block goes on.
 4. **The person approves** (`approve_simulated_fill`, main agent only): the chat shows them the fill and waits. Only their answer counts; you never answer for them, and a subagent can't ask.
-5. **Recorded** (`ledger.record_fill`): checks the limits again in code, then writes `trades.json` and `positions.json`. The server refuses a simulated fill no one approved.
+5. **Recorded** (`ledger.record_fill`): writes `trades.json` and `positions.json`, with no further limit check (the server checked before asking). The server refuses a simulated fill no one approved.
 
 Never place, stage or draft a real order, even if asked: this desk only simulates.
 
@@ -61,15 +61,15 @@ If `decision` is `block`, stop and say so. Otherwise call `approve_simulated_fil
 
 ## 5. Record it (only on approval)
 
-Approved: the reply carries `fill_id` and `fill`. Record exactly that fill, with the conventions' "Risk limits" check (`limits_check`):
+Approved: the reply carries `fill_id` and `fill`. Record exactly that fill. The limits were checked before the person was asked, so don't check them again:
 
 ```python
 import sys; sys.path.insert(0, "dashboard")
 import ledger
-out = ledger.record_fill(approval["fill"], check=limits_check, theme=result["theme"])
+out = ledger.record_fill(approval["fill"], check=None, theme=result["theme"])
 ```
 
-`recorded: false` means the limits blocked it at recording: say so. A refused save means the fill differs from what was approved: never change the fill to make it pass, and never ask for approval again without telling the person why.
+A refused save means the fill differs from what was approved: never change the fill to make it pass, and never ask for approval again without telling the person why.
 
 Rejected (or any other answer): record nothing and say it was not recorded.
 

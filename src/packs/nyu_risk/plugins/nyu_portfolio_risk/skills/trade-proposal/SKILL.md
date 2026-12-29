@@ -40,7 +40,7 @@ The sizing numbers are the fund's, read from its limits (`funds.json`, else the 
 
 ## 6. Recording it (only on the user's word)
 
-The proposal is never an order. If the user wants it recorded as a simulated fill, the person approves it first with `approve_simulated_fill` (main agent only; as the trader subagent, hand the proposal back and say it awaits approval), then `ledger.record_fill(approval["fill"], check=limits_check)` with the conventions' "Risk limits" check, under the `fill_id` the approval returned: it refuses a blocked fill and writes nothing, and the server refuses a simulated fill nobody approved. Report the fill id and the position and average cost after it. For the whole chain (proposal, risk review, approval, record) use the trade-desk skill.
+The proposal is never an order. If the user wants it recorded as a simulated fill, the person approves it first with `approve_simulated_fill` (main agent only; as the trader subagent, hand the proposal back and say it awaits approval), then `ledger.record_fill(approval["fill"], check=None)` under the `fill_id` the approval returned (the limits were checked before the person was asked; don't check again); the server refuses a simulated fill nobody approved. Report the fill id and the position and average cost after it. For the whole chain (proposal, risk review, approval, record) use the trade-desk skill.
 
 ## Write it
 

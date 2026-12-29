@@ -85,7 +85,7 @@ _TRADES_README = """\
 The trades of every book the user reaches (see positions.json), one a line,
 oldest first. Quantity is signed: buy +, sell -. Add a trade blotter or a
 single trade through the import-portfolio skill, a new fill through
-`ledger.record_fill` (it checks the risk limits first). `fill_id`, optional,
+`ledger.record_fill` (after the approval, which checked the limits). `fill_id`, optional,
 is the fill's own id and may appear once per book. A new fill whose id starts
 `sim-` (a simulated fill) is saved only under the id the person's approval
 gave (`approve_simulated_fill`), with the symbol, quantity and price they

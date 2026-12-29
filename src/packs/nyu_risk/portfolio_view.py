@@ -401,9 +401,8 @@ async def check_trade_once(
     again then could refuse a fill the person just approved, or record a
     verdict other than the one they read. So the verdict is kept by what it
     was computed from; a changed position or trade, or a new day, computes
-    a new one. An ``unverified`` verdict is never kept: it asks no one. The
-    fill is still checked again when it is recorded (``ledger.record_fill``).
-    Without Redis nothing is kept and the answer prices again."""
+    a new one. An ``unverified`` verdict is never kept: it asks no one. This
+    is the fill's last check: once approved it is recorded unchecked. Without Redis nothing is kept and the answer prices again."""
     from src.server.pack_api.cache import get_cache_client
 
     asked = json.dumps(
