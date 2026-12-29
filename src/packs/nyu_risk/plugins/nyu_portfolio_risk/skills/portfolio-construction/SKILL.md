@@ -20,7 +20,9 @@ optimize_book(portfolio="pm_equity", methods=["black_litterman"],
 ```
 
 - `portfolio`: one book, never "total". Pass `rf` only when the user gives a rate; otherwise the tool reads `^IRX` and errors rather than use 0%.
-- Views: only the user's, absolute annual returns, one confidence 0-1 each (Idzorek, default 0.5). Ask before adding names the book does not hold.
+- Views: only the user's, absolute annual returns. Ask before adding names the book does not hold.
+- A view with no number ("I like NVDA", "看好 NVDA"): ask what return they expect before running Black-Litterman ("+10% over a year?"). Never invent one, or take it from a forecast or price target they did not give. If they'd rather not say, offer a run without views: HRP, minimum CVaR, or Black-Litterman on the market prior alone.
+- Confidence: 0-1 for each view (Idzorek). If the user gives none, don't ask: leave it out (`null` for that view when others have one) and the tool uses 0.5.
 - If the engine is not connected, say so; do not rebuild it by hand.
 
 ## What it fixes (print these with the result)
@@ -31,6 +33,7 @@ optimize_book(portfolio="pm_equity", methods=["black_litterman"],
 | Returns | daily simple returns, 2-year lookback |
 | Covariance | Ledoit-Wolf shrinkage |
 | BL prior | Yahoo market caps; if any is missing, the book's own exposures (`prior_source` says which) |
+| Views | `views_used`: each symbol, expected return and confidence. Where `confidence_default` is true, say the default 50% confidence was used and that they can change it |
 | Risk aversion, τ | δ = 2.5, τ = 0.05 |
 | Long-only | yes |
 | Name cap | the book's `single_name` block (check_limits), turned into a share of the stock sleeve (`caps.max_weight`) |

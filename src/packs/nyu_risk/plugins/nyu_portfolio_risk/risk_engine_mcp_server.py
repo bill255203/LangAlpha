@@ -945,6 +945,26 @@ def check_limits(
 
 
 METHODS = ("black_litterman", "hrp", "min_cvar")
+DEFAULT_CONFIDENCE = 0.5
+
+
+def _views_used(
+    views: dict[str, float] | None, confidences: list[float | None] | None
+) -> list[dict[str, Any]]:
+    """Each view with the confidence it runs at, and whether that is the default."""
+    views = views or {}
+    given = confidences or [None] * len(views)
+    if views and len(given) != len(views):
+        raise ValueError(f"{len(given)} confidences for {len(views)} views: one each, null for the default")
+    return [
+        {
+            "symbol": s,
+            "expected_return": r,
+            "confidence": DEFAULT_CONFIDENCE if c is None else c,
+            "confidence_default": c is None,
+        }
+        for (s, r), c in zip(views.items(), given)
+    ]
 
 
 def _market_caps(symbols: list[str], fallback: dict[str, float]) -> tuple[dict[str, float], str]:
@@ -966,7 +986,7 @@ def optimize_book(
     portfolio: Portfolio,
     methods: list[str] = list(METHODS),
     views: Optional[dict[str, float]] = None,
-    confidences: Optional[list[float]] = None,
+    confidences: Optional[list[Optional[float]]] = None,
     rf: Optional[float] = None,
 ) -> _OUT_OPT:
     """Target weights for a book's stocks and ETFs by fixed methods, kept
@@ -984,17 +1004,22 @@ def optimize_book(
         portfolio: A book name (not "total").
         methods: Any of black_litterman, hrp, min_cvar.
         views: Black-Litterman absolute views, annual returns, e.g. {"NVDA": 0.15}.
-        confidences: One 0-1 confidence a view (Idzorek), default 0.5.
+            Only returns the user gave: ask for a missing one, never invent it.
+        confidences: One 0-1 confidence a view (Idzorek), in the views' order;
+            null, or the list left out, is the default 0.5.
         rf: Annual risk-free rate; left out, the latest ^IRX (error if unreadable).
 
     Returns:
         dict: {portfolio, data, source}.
         data: {universe, excluded, sleeve_value, nav, nav_source, caps:
-        {max_weight, theme_cap}, rf, rf_source, prior_source, current:
+        {max_weight, theme_cap}, rf, rf_source, prior_source, views_used:
+        [{symbol, expected_return, confidence, confidence_default}], current:
         {symbol: weight}, methods: {name: {weights, metrics, orders,
         verdict, limits_after, note} or {error}}}. metrics: ann_return,
         ann_vol, sharpe, var99_1d, top5_weight, effective_n, beta,
-        turnover. orders: {symbol, side, quantity, price, notional}, whole
+        turnover. views_used: the views black_litterman ran with, empty when
+        none; confidence_default true means the user gave no confidence, so
+        say the default was used. orders: {symbol, side, quantity, price, notional}, whole
         shares at the last close. verdict: check_limits' decision on all the
         orders together. On error: {error, detail, portfolio}.
     """
@@ -1051,16 +1076,19 @@ def optimize_book(
             rf_source = "given"
         bench = closes["SPY"].pct_change().reindex(rets.index) if "SPY" in closes else None
         caps, prior_source = (None, None)
+        views_used: list[dict[str, Any]] = []
         out: dict[str, Any] = {}
         for m in methods:
             try:
                 if m == "black_litterman":
+                    used = _views_used(views, confidences)
                     caps, prior_source = _market_caps(universe, {s: value[s] for s in universe})
                     r = qk.black_litterman(
-                        closes[universe].loc[rets.index], caps, views or None, confidences,
+                        closes[universe].loc[rets.index], caps, views or None, [v["confidence"] for v in used],
                         themes=themes, theme_cap=theme_cap, bounds=(0.0, max_w), rf=rf, loosen=False,
                     )
                     w, note = r["weights"], r["note"]
+                    views_used = used
                 elif m == "hrp":
                     w, note = qk.hrp(rets, max_weight=max_w, themes=themes, theme_cap=theme_cap), "HRP, then capped"
                 else:
@@ -1101,6 +1129,7 @@ def optimize_book(
             "rf": rf,
             "rf_source": rf_source,
             "prior_source": prior_source,
+            "views_used": views_used,
             "current": {k: round(float(v), 6) for k, v in current.items()},
             "methods": out,
         }

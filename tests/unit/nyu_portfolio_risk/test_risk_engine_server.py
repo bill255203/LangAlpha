@@ -298,6 +298,42 @@ def test_optimize_book_never_loosens_a_cap(engine, monkeypatch):
         assert "error" in d["methods"][m], (m, d["methods"][m])
 
 
+def test_optimize_book_reports_the_views_it_used(engine, monkeypatch):
+    pytest.importorskip("pypfopt")
+    server, last, _, _ = engine
+    monkeypatch.setattr(server, "_market_caps", lambda syms, fb: ({s: 1e9 for s in syms}, "test caps"))
+    _three_names(server, last, 0.45)
+
+    def run(views=None, confidences=None):
+        d = server.optimize_book("eq", ["black_litterman"], views, confidences, rf=0.04)["data"]
+        return d["views_used"], d["methods"]["black_litterman"]
+
+    def view(symbol, ret, conf, default):
+        return {"symbol": symbol, "expected_return": ret, "confidence": conf, "confidence_default": default}
+
+    assert run()[0] == []
+    used, by_default = run({"AAA": 0.1})
+    assert used == [view("AAA", 0.1, 0.5, True)]
+    # The user's own 50% is not the default, though the weights are the same.
+    used, given = run({"AAA": 0.1}, [0.5])
+    assert used == [view("AAA", 0.1, 0.5, False)]
+    assert "error" not in given and given["weights"] == by_default["weights"]
+    used, mixed = run({"AAA": 0.1, "BBB": 0.05}, [0.8, None])
+    assert "error" not in mixed, mixed
+    assert used == [view("AAA", 0.1, 0.8, False), view("BBB", 0.05, 0.5, True)]
+    # A run that failed used no views.
+    used, failed = run({"AAA": 0.1, "BBB": 0.05}, [0.8])
+    assert used == [] and "1 confidences for 2 views" in failed["error"]
+
+
+def test_optimize_book_reports_no_views_without_black_litterman(engine):
+    pytest.importorskip("riskfolio")
+    server, last, _, _ = engine
+    _three_names(server, last, 0.45)
+    d = server.optimize_book("eq", ["hrp"], {"AAA": 0.1}, rf=0.04)["data"]
+    assert "error" not in d["methods"]["hrp"] and d["views_used"] == []
+
+
 def test_it_starts_the_way_the_backend_launches_it(tmp_path):
     """Launched as mcp.json says (a script, its bundle as sys.path[0], no
     repo root on the path), it imports and lists its tools over stdio."""
