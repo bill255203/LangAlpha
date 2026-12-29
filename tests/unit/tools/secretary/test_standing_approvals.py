@@ -206,7 +206,7 @@ async def test_a_card_is_recorded_once_the_rest_of_its_batch_has_results(other_p
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("ids", [{"workspace_id": "ws-1"}, {"thread_id": "t-1"}])
+@pytest.mark.parametrize("ids", [{"workspace_id": "ws-1"}, {"target": "t-1"}])
 async def test_a_handoff_to_a_named_workspace_or_thread_needs_only_its_own_setting(
     other_preference, ids
 ):
@@ -357,7 +357,7 @@ async def _handoff_that_fails(
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-internal-service-token")
     cache = cache or FakeCache()
     monkeypatch.setattr("src.utils.cache.redis_cache.get_cache_client", lambda: cache)
-    target = {"thread_id": thread_id} if thread_id else {"workspace_id": _WORKSPACE}
+    target = {"target": thread_id} if thread_id else {"workspace_id": _WORKSPACE}
     asks = (
         _NEVER_ASK if approved_in_advance else MagicMock(return_value=(True, {}))
     )
@@ -517,7 +517,7 @@ def test_a_declined_hand_off_keeps_the_work_unrouted_and_the_users_reason():
     prefix."""
     from src.tools.secretary._commands import decline_handoff_command
 
-    from harness.agent.wire import _format_rejection_message
+    from harness.agent.wire import USER_REPLIED, _format_rejection_message
 
     bare = decline_handoff_command(
         {"decisions": [{"type": "reject", "message": _format_rejection_message(None)}]},
@@ -538,4 +538,8 @@ def test_a_declined_hand_off_keeps_the_work_unrouted_and_the_users_reason():
     )
     assert said.update["messages"][0].content.startswith(
         'User declined the hand-off, saying: "use my NVDA one". Unless'
+    )
+    # Either way it is the user's reply, which a step ending the turn still reads.
+    assert all(
+        c.update["messages"][0].artifact == {USER_REPLIED: True} for c in (bare, said)
     )
