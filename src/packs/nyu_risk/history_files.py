@@ -21,9 +21,10 @@ from types import ModuleType
 from typing import Any
 
 from harness.agent.parts import CallContext
-from src.packs.nyu_risk import funds
-from src.packs.nyu_risk.book_files import BookFile, Changes, Parsed
+from src.packs.nyu_risk import approvals, funds
+from src.packs.nyu_risk.book_files import BookFile, Changes, Parsed, Stored
 from src.server.pack_api.user_data import (
+    Plan,
     UserDataValidationError,
     parse_json,
     stamp_version,
@@ -85,7 +86,10 @@ The trades of every book the user reaches (see positions.json), one a line,
 oldest first. Quantity is signed: buy +, sell -. Add a trade blotter or a
 single trade through the import-portfolio skill, a new fill through
 `ledger.record_fill` (it checks the risk limits first). `fill_id`, optional,
-is the fill's own id and may appear once per book. A trade's portfolio names
+is the fill's own id and may appear once per book. A new fill whose id starts
+`sim-` (a simulated fill) is saved only under the id the person's approval
+gave (`approve_simulated_fill`), with the symbol, quantity and price they
+approved. A trade's portfolio names
 its book (a new name is a new book in the user's personal fund). Leave the
 trades of a read-only book as they are. The server checks every save and
 keeps nothing until all of it passes. At most 240 KB as saved (about 1,500
@@ -166,6 +170,33 @@ class TradesFile(BookFile):
         for t in trades:
             by_book.setdefault(t.portfolio, []).append(t)
         return Parsed(by_book)
+
+    def plan(
+        self, call: CallContext, parsed: Parsed, stored: Stored
+    ) -> Plan[Changes | None]:
+        plan = super().plan(call, parsed, stored)
+        changes = plan.changes
+        if changes:
+            new = []
+            for name, items in changes.books.items():
+                had = {t.fill_id for t in stored.items.get(name, [])}
+                book = changes.scope.books.get(name)
+                new += [
+                    (name, book.book_id if book else "", t)
+                    for t in items
+                    if t.fill_id.startswith("sim-") and t.fill_id not in had
+                ]
+            changes.sim_fills = new  # type: ignore[attr-defined]
+        return plan
+
+    async def commit(
+        self, user_id: str, changes: Changes | None, conn: Any
+    ) -> str | None:
+        if changes:
+            await approvals.check_sim_fills(
+                conn, TRADES_FILE, getattr(changes, "sim_fills", [])
+            )
+        return await super().commit(user_id, changes, conn)
 
     async def write_book(self, conn: Any, book_id: str, items: list[Any]) -> None:
         values = [

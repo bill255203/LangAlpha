@@ -39,7 +39,7 @@ Read both with code, never whole into the conversation (each up to 240 KB): `sys
 
 `trades.json` is the record of fills; `ledger.py` turns it into what each book holds at average cost, with realised P&L (net of fees) and unrealised P&L at the last close. Read it through the engine's `get_ledger(book)`, which also lists `reconcile` (where `positions.json` is not the fills' sum: report it, never fix it by editing either file) and `duplicates` (alike trades without a `fill_id`: likely one fill entered twice; ask). A `fill_id` may appear once per book; the server refuses a second.
 
-A new fill is recorded only when the user gives or approves it, and only as a simulated fill in their own files, never an order: `ledger.record_fill(fill, check=...)` runs the risk limits first, then writes `trades.json` and `positions.json` together (a refused positions save puts the trades back). Use the check from "Risk limits". A blocked fill writes nothing: say which limit and why. Daily P&L (`pnl.json`) stays imported history; the ledger's P&L is since the first fill.
+A new fill is recorded only as a simulated fill in the person's own files, never an order, and only after the person approves it in the chat with `approve_simulated_fill` (main agent only; see the trade-desk skill): record it under the `fill_id` that returns, with the symbol, quantity and price approved, or the server refuses the save. `ledger.record_fill(fill, check=...)` runs the risk limits first, then writes `trades.json` and `positions.json` together (a refused positions save puts the trades back). Use the check from "Risk limits". A blocked fill writes nothing: say which limit and why. Daily P&L (`pnl.json`) stays imported history; the ledger's P&L is since the first fill.
 
 ## Risk limits
 

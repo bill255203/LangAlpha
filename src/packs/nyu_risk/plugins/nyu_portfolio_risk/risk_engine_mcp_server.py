@@ -870,7 +870,6 @@ def check_limits(
     """
     try:
         refresh, _ = _modules()
-        lim, led = _engine["limits"], _engine["ledger"]
         name = portfolio.strip().lower()
         state = _book()
         if name == "total" or name not in state["books"]:
@@ -962,7 +961,6 @@ def optimize_book(
     """
     try:
         refresh, qk = _modules()
-        lim = _engine["limits"]
         name = portfolio.strip().lower()
         state = _book()
         if name == "total" or name not in state["books"]:

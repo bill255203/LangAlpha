@@ -53,12 +53,16 @@
         "trade-proposal": {
           "needs_servers": [],
           "needs_own_data": false
+        },
+        "trade-desk": {
+          "needs_servers": [],
+          "needs_own_data": true
         }
       },
       "servers": {
         "nyu_risk_engine": {
-          "description": "Risk engine for the user's saved portfolios: exposure, VaR/ES, Greeks, stress, ad-hoc scenarios, factor exposure, performance of recorded P&L, fund risk by book and capital allocation",
-          "instruction": "Use for any risk figure of the user's saved books (positions.json): list_portfolios, get_risk, get_stress, run_scenario, get_factor_exposure, get_performance, get_fund_risk. Its figures are the dashboard's, computed by the same engine at the last close; quote them rather than recomputing. Every VaR, ES and stress figure is provisional.",
+          "description": "Risk engine for the user's saved portfolios: exposure, VaR/ES, Greeks, stress, ad-hoc scenarios, factor exposure, performance of recorded P&L, fund risk by book and capital allocation, the fills ledger, risk limits and fixed portfolio optimisation",
+          "instruction": "Use for any risk figure of the user's saved books (positions.json): list_portfolios, get_risk, get_stress, run_scenario, get_factor_exposure, get_performance, get_fund_risk, get_ledger, check_limits, optimize_book. Its figures are the dashboard's, computed by the same engine at the last close; quote them rather than recomputing. Every VaR, ES and stress figure is provisional.",
           "tool_exposure_mode": "summary"
         }
       }

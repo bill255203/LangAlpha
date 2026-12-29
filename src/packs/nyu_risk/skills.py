@@ -118,4 +118,16 @@ SKILLS: tuple[PlacedSkill, ...] = (
         ),
         after="risk-manager",
     ),
+    PlacedSkill(
+        SkillDefinition(
+            name="trade-desk",
+            description=(
+                "Trade desk for one stock or ETF in a book: the trader subagent proposes a sized trade, the risk-manager subagent reviews it against the book's limits (approve, resize or reject), fixed checks follow, then the person approves or rejects the simulated fill in the chat, and only then is it recorded to positions and P&L. Simulated fills only, never a broker order. Triggers on trade desk, run the desk on, propose and review a trade, trade with risk review, put a trade through, simulate a trade in my book."
+            ),
+            skill_md_path="skills/trade-desk/SKILL.md",
+            command="trade-desk",
+            requires=("risk-dashboard",),
+        ),
+        after="trade-proposal",
+    ),
 )
