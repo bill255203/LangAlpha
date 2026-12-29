@@ -8,11 +8,11 @@ import re
 import pytest
 import yaml
 
-from harness.agent.middleware.skills.content import resolve_skill_dir
+from harness.agent.middleware.skills.content import load_skill_content, resolve_skill_dir
 from harness.agent.middleware.skills.registry import builtin_skills, list_skills
 from tests.unit.nyu_portfolio_risk.conftest import PLUGIN, SCRIPT
 
-SKILLS = ["risk-dashboard", "import-portfolio", "sod-eod-review", "scenario-regime", "portfolio-construction", "performance-attribution", "fund-oversight"]
+SKILLS = ["risk-dashboard", "import-portfolio", "sod-eod-review", "scenario-regime", "portfolio-construction", "performance-attribution", "fund-oversight", "risk-manager", "trade-proposal"]
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
 
 
@@ -75,3 +75,29 @@ def test_page_reads_only_the_written_out_data_file():
     assert "fetch('data/risk.json')" in page
     assert "<la-updated src=\"data/risk.json\"" in page
     assert "la-portfolio" not in page and "portfolio.holdings" not in page
+
+
+def test_trade_proposal_never_orders():
+    body = (PLUGIN / "skills" / "trade-proposal" / "SKILL.md").read_text(encoding="utf-8")
+    assert "PROPOSAL ONLY" in body
+    assert "never places" in _frontmatter("trade-proposal")["description"]
+    assert "qk.trade_plan" in body
+
+
+@pytest.mark.pack("nyu_risk")
+def test_subagents_preload_their_skill_and_reach_no_brokerage():
+    from src.packs.nyu_risk.subagents import SUBAGENTS
+
+    by_name = {s.name: s for s in SUBAGENTS}
+    assert sorted(by_name) == ["risk-manager", "trader"]
+    assert by_name["risk-manager"].preload_skills == ["risk-manager"]
+    assert by_name["trader"].preload_skills == ["trade-proposal"]
+    for defn in SUBAGENTS:
+        assert defn.brokerages == "off"
+        assert "execute_code" in defn.tools
+        for skill in defn.preload_skills:
+            body = load_skill_content(skill, registry=dict(builtin_skills()))
+            assert body and "never" in body
+    from harness.agent.subagents.builtins import builtin_subagents
+
+    assert {"risk-manager", "trader"} <= set(builtin_subagents())

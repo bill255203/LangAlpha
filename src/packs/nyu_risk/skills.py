@@ -94,4 +94,28 @@ SKILLS: tuple[PlacedSkill, ...] = (
         ),
         after="performance-attribution",
     ),
+    PlacedSkill(
+        SkillDefinition(
+            name="risk-manager",
+            description=(
+                "Risk manager's read of one book or every book: what the risk is today (exposure, beta, VaR/ES, Greeks, stress, factor tilts) from the risk engine, which limits or concentrations stand out, and a short list of concrete adjustments with the risk each one removes. Also reviews a proposed trade against the book. Works alone or as the risk-manager subagent. Triggers on risk check, how risky is my book, what is my VaR, review my portfolio risk, what should I trim, reduce risk, hedge suggestion, is this trade too big, check this trade against my book."
+            ),
+            skill_md_path="skills/risk-manager/SKILL.md",
+            command="risk-manager",
+            requires=("risk-dashboard",),
+        ),
+        after="fund-oversight",
+    ),
+    PlacedSkill(
+        SkillDefinition(
+            name="trade-proposal",
+            description=(
+                "Trade proposal for one stock or ETF: researches the name (price trend, valuation, analyst view, news and upcoming catalysts), decides buy, sell or no trade, and sizes it with a volatility stop so a stopped-out trade loses a fixed share of capital. Returns symbol, side, quantity, entry, stop loss, rationale and what would invalidate it. A proposal only: never places, stages or drafts an order. Works alone or as the trader subagent. Triggers on trade idea, should I buy, should I short, give me a trade on, propose a trade, position size, where should my stop be, trade plan."
+            ),
+            skill_md_path="skills/trade-proposal/SKILL.md",
+            command="trade-proposal",
+            requires=("risk-dashboard",),
+        ),
+        after="risk-manager",
+    ),
 )

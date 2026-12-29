@@ -45,6 +45,14 @@
         "fund-oversight": {
           "needs_servers": [],
           "needs_own_data": true
+        },
+        "risk-manager": {
+          "needs_servers": [],
+          "needs_own_data": true
+        },
+        "trade-proposal": {
+          "needs_servers": [],
+          "needs_own_data": false
         }
       },
       "servers": {

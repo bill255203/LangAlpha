@@ -605,3 +605,70 @@ def factor_exposure(ret: pd.Series, start: str | None = None) -> dict[str, Any] 
     if factors is None:
         raise RuntimeError("the Kenneth French data library could not be reached")
     return factor_regression(ret.dropna(), factors)
+
+
+# ---------------------------------------------------------------------------
+# Trade proposals
+# ---------------------------------------------------------------------------
+
+
+def trade_plan(
+    prices: pd.Series,
+    side: str,
+    capital: float,
+    *,
+    risk_pct: float = 0.005,
+    stop_mult: float = 2.0,
+    window: int = 20,
+    max_weight: float = 0.10,
+    lot: int = 1,
+) -> dict[str, Any]:
+    """Size one trade so that hitting its stop loses ``risk_pct`` of ``capital``.
+
+    The stop sits ``stop_mult`` daily standard deviations of the last
+    ``window`` closes' returns away from the last close (below for a buy, above
+    for a sell). Quantity is the risk budget over the stop distance, rounded
+    down to ``lot``, then capped so the position is at most ``max_weight`` of
+    ``capital``; ``capped`` says when the cap bound. A proposal's arithmetic,
+    not an order.
+    """
+    side = side.lower()
+    if side not in ("buy", "sell"):
+        raise ValueError("side is 'buy' or 'sell'")
+    if capital <= 0:
+        raise ValueError("capital must be positive")
+    px = prices.dropna()
+    if len(px) < window + 1:
+        raise ValueError(f"need at least {window + 1} closes, got {len(px)}")
+    entry = float(px.iloc[-1])
+    daily_vol = float(px.pct_change().iloc[-window:].std())
+    distance = stop_mult * daily_vol * entry
+    if not distance > 0:
+        raise ValueError("no price movement in the window; cannot set a stop")
+    stop = entry - distance if side == "buy" else entry + distance
+    budget = risk_pct * capital
+    by_risk = int(budget / distance // lot * lot)
+    by_cap = int(max_weight * capital / entry // lot * lot)
+    qty = min(by_risk, by_cap)
+    return {
+        "side": side,
+        "entry": round(entry, 4),
+        "stop": round(stop, 4),
+        "stop_pct": round(distance / entry, 4),
+        "quantity": qty,
+        "signed_quantity": qty if side == "buy" else -qty,
+        "notional": round(qty * entry, 2),
+        "weight": round(qty * entry / capital, 4),
+        "risk_at_stop": round(qty * distance, 2),
+        "risk_budget": round(budget, 2),
+        "daily_vol": round(daily_vol, 5),
+        "capped": by_cap < by_risk,
+        "params": {
+            "risk_pct": risk_pct,
+            "stop_mult": stop_mult,
+            "window": window,
+            "max_weight": max_weight,
+            "lot": lot,
+            "as_of": px.index[-1].date().isoformat() if hasattr(px.index[-1], "date") else str(px.index[-1]),
+        },
+    }

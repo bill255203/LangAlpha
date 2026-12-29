@@ -133,3 +133,32 @@ def test_allocation_weights_sum_to_one(qk):
         out.loc["calm", ["inverse_vol", "equal_risk"]]
         > out.loc["wild", ["inverse_vol", "equal_risk"]]
     ).all()
+
+
+def test_trade_plan_sizes_to_the_risk_budget(qk):
+    idx = pd.bdate_range("2026-01-02", periods=60)
+    rng = np.random.default_rng(7)
+    px = pd.Series(100 * np.cumprod(1 + rng.normal(0, 0.02, 60)), index=idx)
+    plan = qk.trade_plan(px, "buy", 1_000_000, max_weight=1.0)
+    vol = px.pct_change().iloc[-20:].std()
+    distance = 2 * vol * px.iloc[-1]
+    assert plan["stop"] < plan["entry"]
+    assert plan["stop"] == pytest.approx(px.iloc[-1] - distance, abs=1e-3)
+    assert plan["quantity"] == int(5_000 / distance)
+    assert plan["risk_at_stop"] <= plan["risk_budget"] + 1e-6
+    assert not plan["capped"]
+    short = qk.trade_plan(px, "SELL", 1_000_000)
+    assert short["stop"] > short["entry"] and short["signed_quantity"] == -short["quantity"]
+
+
+def test_trade_plan_caps_the_weight(qk):
+    idx = pd.bdate_range("2026-01-02", periods=30)
+    px = pd.Series(np.linspace(100, 100.5, 30), index=idx)  # almost no movement: a tight stop
+    plan = qk.trade_plan(px, "buy", 100_000, lot=10)
+    assert plan["capped"]
+    assert plan["weight"] <= 0.10
+    assert plan["quantity"] % 10 == 0
+    with pytest.raises(ValueError):
+        qk.trade_plan(px, "hold", 100_000)
+    with pytest.raises(ValueError):
+        qk.trade_plan(px.iloc[:5], "buy", 100_000)
