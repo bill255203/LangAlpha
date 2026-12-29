@@ -97,7 +97,7 @@ async def test_trades_file_plan():
     file = hf.TradesFile()
     row = dict(trade_date=date(2026, 3, 2), symbol="NVDA", instrument_type="equity",
                quantity=100, price=118.4, strike=None, expiry=None, option_right=None, underlying=None,
-               multiplier=1, fees=0, strategy="core", notes="")
+               multiplier=1, fees=0, strategy="core", notes="", fill_id="")
     stored = Stored(make_scope({"pm": ("", "admin", None, {})}), {"pm": [hf._trade("pm", row)]})
     content, version = file.render(stored)
     assert version == file.render(stored)[1]

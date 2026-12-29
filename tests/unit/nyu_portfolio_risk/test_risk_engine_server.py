@@ -19,6 +19,8 @@ TOOLS = {
     "get_factor_exposure",
     "get_performance",
     "get_fund_risk",
+    "get_ledger",
+    "check_limits",
 }
 
 
@@ -72,3 +74,83 @@ def test_run_scenario_takes_exactly_one_kind(server):
     assert (
         server.run_scenario("total", start="2023-03-08")["error"] == "invalid_argument"
     )
+
+
+def _market(rf):
+    import numpy as np
+    import pandas as pd
+
+    idx = pd.bdate_range(end="2026-12-24", periods=600)
+    rng = np.random.default_rng(3)
+    cols = {s: 100 * np.cumprod(1 + rng.normal(0, 0.015, len(idx))) for s in ("AAA", "BBB", "CCC", "SPY")}
+    cols["^TNX"] = 4 + np.cumsum(rng.normal(0, 0.02, len(idx)))
+    closes = pd.DataFrame(cols, index=idx)
+    return rf.MarketData(as_of=idx[-1].date(), closes=closes, risk_free=0.04)
+
+
+@pytest.fixture
+def engine(server, tmp_path, monkeypatch):
+    """The engine over a saved book and synthetic prices, no network."""
+    monkeypatch.chdir(tmp_path)
+    refresh, _ = server._modules()
+    md = _market(refresh)
+    calls = []
+
+    def fake(positions, today=None):
+        calls.append(sorted({p.price_symbol for p in positions if p.price_symbol}))
+        return md
+
+    monkeypatch.setattr(refresh, "fetch_market_data", fake)
+    monkeypatch.setattr(refresh, "SCENARIOS", [s for s in refresh.SCENARIOS if s["kind"] != "historical"])
+    server._cache.clear()
+    profile = tmp_path / ".agents/user/profile"
+    profile.mkdir(parents=True)
+    last = md.closes.iloc[-1]
+    (profile / "positions.json").write_text(json.dumps({"portfolios": [{"name": "eq", "fund": "f", "positions": [
+        {"symbol": "AAA", "instrument_type": "equity", "quantity": 500, "theme": "tech"},
+        {"symbol": "BBB", "instrument_type": "equity", "quantity": 300, "theme": "energy"},
+    ]}]}))
+    (profile / "trades.json").write_text(json.dumps({"trades": [
+        {"portfolio": "eq", "date": "2026-03-02", "symbol": "AAA", "instrument_type": "equity", "quantity": 500, "price": 90},
+        {"portfolio": "eq", "date": "2026-03-02", "symbol": "BBB", "instrument_type": "equity", "quantity": 400, "price": 80, "fill_id": "b1"},
+        {"portfolio": "eq", "date": "2026-04-02", "symbol": "BBB", "instrument_type": "equity", "quantity": -100, "price": 85, "fees": 1},
+    ]}))
+    nav = float(500 * last["AAA"] + 300 * last["BBB"])
+    (profile / "funds.json").write_text(json.dumps({"funds": [{"fund": "f", "limits": {"gross": {"warn": 1.2, "block": 1.5}},
+        "books": [{"name": "eq", "pm": None, "nav": nav, "limits": {"single_name": {"warn": 0.6, "block": 0.8}}}]}]}))
+    yield server, last, nav, calls
+    server._cache.clear()
+
+
+def test_get_ledger_builds_positions_from_fills(engine):
+    server, last, _, _ = engine
+    reply = server.get_ledger("eq")
+    assert "error" not in reply, reply
+    lots = {r["key"]: r for r in reply["data"]["lots"]}
+    assert lots["BBB"]["quantity"] == 300 and lots["BBB"]["avg_cost"] == pytest.approx(80)
+    assert lots["BBB"]["realized_net"] == pytest.approx(499)
+    assert lots["AAA"]["unrealized"] == pytest.approx(500 * (last["AAA"] - 90), rel=1e-6)
+    assert reply["data"]["reconcile"] == [] and reply["data"]["duplicates"] == []
+    assert server.get_ledger("nope")["error"] == "not_found"
+
+
+def test_check_limits_reads_the_funds_limits_and_judges_a_trade(engine):
+    server, last, nav, calls = engine
+    reply = server.check_limits("eq")
+    assert "error" not in reply, reply
+    d = reply["data"]
+    assert d["nav"] == pytest.approx(nav) and d["nav_source"] == "funds.json" and d["limits_from"] == "fund f"
+    rows = {r["limit"]: r for r in d["now"]}
+    assert rows["gross"]["warn"] == 1.2 and rows["single_name"]["block"] == 0.8
+    assert d["limits"]["sizing"]["max_weight"] == 0.8, "the trader's cap is the single-name block"
+    assert d["verdict"] is None
+    # Doubling the biggest name worsens single-name and gross past block.
+    big = server.check_limits("eq", symbol="AAA", quantity=2000, price=float(last["AAA"]))
+    assert big["data"]["verdict"]["decision"] == "block", big["data"]
+    # Selling some of it reduces every figure: allowed.
+    cut = server.check_limits("eq", symbol="AAA", quantity=-200)
+    assert cut["data"]["verdict"]["decision"] == "ok"
+    # A new name needs its prices: the engine fetches them.
+    new = server.check_limits("eq", symbol="DDD", quantity=10, theme="tech")
+    assert "error" not in new and ["AAA", "BBB", "DDD"] in calls
+    assert server.check_limits("total")["error"] == "not_found"

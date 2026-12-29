@@ -10,7 +10,13 @@ account, so they must have signed in once before they can be added.
 
 from __future__ import annotations
 
+import importlib.util
+import json
+import sys
 from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 from harness.agent.parts import CallContext
@@ -25,6 +31,24 @@ from src.server.pack_api.user_data import (
 )
 
 FUNDS_FILE = "funds.json"
+#: Who may set a fund's risk limits and its books' NAV.
+LIMIT_ROLES = ("admin", "risk")
+_LIMITS = (
+    Path(__file__).resolve().parent
+    / "plugins/nyu_portfolio_risk/skills/risk-dashboard/scripts/limits.py"
+)
+
+
+@lru_cache(maxsize=1)
+def limits_schema() -> ModuleType:
+    """The risk limits module the engine reads, loaded once."""
+    name = "nyu_risk_limits_schema"
+    spec = importlib.util.spec_from_file_location(name, _LIMITS)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
 _NAME_MAX = 200
 _ROLE_ORDER = {r: i for i, r in enumerate(funds.ROLES)}
 
@@ -41,10 +65,19 @@ set a book's `pm`, rename it. A fund keeps at least one admin. A new entry
 makes a fund with the user as admin. Books come from positions.json; a book
 not in any shared fund is in the user's personal fund, theirs alone.
 
+Risk limits: `limits` on a fund, and on a book on top of it, as shares of the
+book's NAV, `{"<limit>": {"warn": x, "block": y}}`, either level optional;
+limits are var_99_1d, single_name, sector_net, gross, net, stress_loss,
+drawdown. A book's `nav` is its net asset value in USD. Left out, the
+provisional defaults stand (and gross exposure stands in for NAV). Admins and
+the risk role set limits and NAV; risk changes nothing else.
+
 ```json
 {"funds": [{"fund": "stern_fund", "name": "Stern Student Fund", "your_role": "admin",
   "members": [{"email": "alice@nyu.edu", "role": "admin"}, {"email": "ben@nyu.edu", "role": "pm"}],
-  "books": [{"name": "pm_macro", "pm": "ben@nyu.edu"}]}]}
+  "limits": {"single_name": {"warn": 0.07, "block": 0.10}},
+  "books": [{"name": "pm_macro", "pm": "ben@nyu.edu", "nav": 5000000,
+             "limits": {"gross": {"warn": 2.5, "block": 3.0}}}]}]}
 ```
 
 """
@@ -60,6 +93,11 @@ class StoredFund:
     members: dict[str, tuple[str, str, str]]
     #: book name -> (book id, pm user id)
     books: dict[str, tuple[str, str | None]]
+    limits: dict[str, Any] = field(default_factory=dict)
+    #: book name -> (nav or None, its own limits)
+    book_risk: dict[str, tuple[float | None, dict[str, Any]]] = field(
+        default_factory=dict
+    )
 
 
 @dataclass
@@ -75,6 +113,10 @@ class Entry:
     members: dict[str, str]  # user id -> role
     books: dict[str, str | None]  # book name -> pm user id
     labels: dict[str, str] = field(default_factory=dict)  # user id -> email
+    limits: dict[str, Any] = field(default_factory=dict)
+    book_risk: dict[str, tuple[float | None, dict[str, Any]]] = field(
+        default_factory=dict
+    )
 
 
 @dataclass
@@ -91,7 +133,7 @@ async def _fetch(conn: Any, user_id: str) -> Stored:
     mine = await funds.rows(
         conn,
         """
-        SELECT f.fund_id::text, f.slug, f.name, m.role
+        SELECT f.fund_id::text, f.slug, f.name, m.role, f.limits
         FROM nyu_fund_members m JOIN nyu_funds f ON f.fund_id = m.fund_id
         WHERE m.user_id = %s AND f.personal_of IS NULL
         ORDER BY f.slug
@@ -104,7 +146,7 @@ async def _fetch(conn: Any, user_id: str) -> Stored:
         return Stored(user_id, out)
     for r in mine:
         out[r["fund_id"]] = StoredFund(
-            r["fund_id"], r["slug"], r["name"], r["role"], {}, {}
+            r["fund_id"], r["slug"], r["name"], r["role"], {}, {}, _jsonb(r["limits"])
         )
     for r in await funds.rows(
         conn,
@@ -120,7 +162,7 @@ async def _fetch(conn: Any, user_id: str) -> Stored:
     for r in await funds.rows(
         conn,
         """
-        SELECT fund_id::text, book_id::text, portfolio, pm_user_id
+        SELECT fund_id::text, book_id::text, portfolio, pm_user_id, nav, limits
         FROM nyu_books WHERE fund_id = ANY(%s::uuid[]) ORDER BY portfolio
         """,
         ids,
@@ -129,7 +171,31 @@ async def _fetch(conn: Any, user_id: str) -> Stored:
         if fund.role == "pm" and r["pm_user_id"] != user_id:
             continue
         fund.books[r["portfolio"]] = (r["book_id"], r["pm_user_id"])
+        fund.book_risk[r["portfolio"]] = (
+            None if r["nav"] is None else float(r["nav"]),
+            _jsonb(r["limits"]),
+        )
     return Stored(user_id, {f.slug: f for f in out.values()})
+
+
+def _jsonb(value: Any) -> dict[str, Any]:
+    if isinstance(value, str):
+        value = json.loads(value)
+    return dict(value or {})
+
+
+def _plain(x: float) -> float | int:
+    return int(x) if float(x).is_integer() else x
+
+
+def _book_row(name: str, pm: str | None, risk: tuple[float | None, dict]) -> dict:
+    row: dict[str, Any] = {"name": name, "pm": pm}
+    nav, limits = risk
+    if nav is not None:
+        row["nav"] = _plain(nav)
+    if limits:
+        row["limits"] = limits
+    return row
 
 
 def _render(stored: Stored) -> dict[str, Any]:
@@ -146,8 +212,13 @@ def _render(stored: Stored) -> dict[str, Any]:
                     {"email": e, **({"name": n} if n else {}), "role": r}
                     for e, n, r in members
                 ],
+                **({"limits": f.limits} if f.limits else {}),
                 "books": [
-                    {"name": name, "pm": email.get(pm) if pm else None}
+                    _book_row(
+                        name,
+                        email.get(pm) if pm else None,
+                        f.book_risk.get(name, (None, {})),
+                    )
                     for name, (_, pm) in f.books.items()
                 ],
             }
@@ -220,6 +291,7 @@ class FundsFile(ProfileFile[Stored, list[Entry], Changes | None]):
         entries: list[Entry] = []
         seen: set[str] = set()
         name_re = funds_name_re()
+        rules = limits_schema()
         for i, f in enumerate(payload["funds"]):
             at = f"funds[{i}]"
             if not isinstance(f, dict):
@@ -227,7 +299,9 @@ class FundsFile(ProfileFile[Stored, list[Entry], Changes | None]):
                     (at, 'each fund is {"fund": ..., "members": [...], "books": [...]}')
                 )
                 continue
-            unknown = sorted(set(f) - {"fund", "name", "your_role", "members", "books"})
+            unknown = sorted(
+                set(f) - {"fund", "name", "your_role", "members", "books", "limits"}
+            )
             if unknown:
                 problems.append((at, f"unknown key(s) {', '.join(unknown)}"))
             slug = str(f.get("fund") or "").strip().lower()
@@ -247,6 +321,8 @@ class FundsFile(ProfileFile[Stored, list[Entry], Changes | None]):
             if len(name) > _NAME_MAX:
                 problems.append((f"{at}.name", f"longer than {_NAME_MAX} characters"))
             entry = Entry(slug, name, {}, {})
+            entry.limits, found = rules.parse_limits(f.get("limits"), f"{slug}.limits")
+            problems += found
             for j, m in enumerate(f.get("members") or []):
                 where = f"{slug}.members[{j}]"
                 email = (
@@ -281,6 +357,14 @@ class FundsFile(ProfileFile[Stored, list[Entry], Changes | None]):
                         (where, 'each book is {"name": ..., "pm": <email> or null}')
                     )
                     continue
+                extra = sorted(set(b) - {"name", "pm", "nav", "limits"})
+                if extra:
+                    problems.append((where, f"unknown key(s) {', '.join(extra)}"))
+                nav, found = rules.parse_nav(b.get("nav"), f"{where}.nav")
+                problems += found
+                own, found = rules.parse_limits(b.get("limits"), f"{where}.limits")
+                problems += found
+                entry.book_risk[b["name"].strip().lower()] = (nav, own)
                 pm = b.get("pm")
                 uid = None
                 if pm:
@@ -330,9 +414,22 @@ class FundsFile(ProfileFile[Stored, list[Entry], Changes | None]):
                 continue
             members = {uid: m[2] for uid, m in st.members.items()}
             pms = {name: pm for name, (_, pm) in st.books.items()}
-            if e.name == st.name and e.members == members and e.books == pms:
+            same_risk = e.limits == st.limits and all(
+                e.book_risk.get(n, (None, {})) == st.book_risk.get(n, (None, {}))
+                for n in set(e.book_risk) | set(st.book_risk)
+            )
+            same_rest = e.name == st.name and e.members == members and e.books == pms
+            if same_rest and same_risk:
                 continue
-            if st.role != "admin":
+            if not same_risk and st.role not in LIMIT_ROLES:
+                problems.append(
+                    (
+                        e.slug,
+                        f"only an admin or risk sets limits and NAV; you are {st.role}",
+                    )
+                )
+                continue
+            if not same_rest and st.role != "admin":
                 problems.append(
                     (e.slug, f"only an admin changes a fund; you are {st.role}")
                 )
@@ -415,6 +512,11 @@ class FundsFile(ProfileFile[Stored, list[Entry], Changes | None]):
         async with conn.cursor() as cur:
             for e in changes.create:
                 fund_id = await funds.create_fund(conn, user_id, e.slug, e.name)
+                if e.limits:
+                    await cur.execute(
+                        "UPDATE nyu_funds SET limits = %s::jsonb WHERE fund_id = %s",
+                        (json.dumps(e.limits), fund_id),
+                    )
                 others = [
                     (fund_id, uid, r) for uid, r in e.members.items() if uid != user_id
                 ]
@@ -440,6 +542,19 @@ class FundsFile(ProfileFile[Stored, list[Entry], Changes | None]):
                     """,
                     [(st.fund_id, uid, r) for uid, r in e.members.items()],
                 )
+                await cur.execute(
+                    "UPDATE nyu_funds SET limits = %s::jsonb WHERE fund_id = %s",
+                    (json.dumps(e.limits), st.fund_id),
+                )
+                for name, (nav, own) in e.book_risk.items():
+                    if name in st.books and (nav, own) != st.book_risk.get(
+                        name, (None, {})
+                    ):
+                        await cur.execute(
+                            "UPDATE nyu_books SET nav = %s, limits = %s::jsonb,"
+                            " updated_by = %s, updated_at = now() WHERE book_id = %s",
+                            (nav, json.dumps(own), user_id, st.books[name][0]),
+                        )
                 for name, pm in e.books.items():
                     if st.books[name][1] != pm:
                         await cur.execute(

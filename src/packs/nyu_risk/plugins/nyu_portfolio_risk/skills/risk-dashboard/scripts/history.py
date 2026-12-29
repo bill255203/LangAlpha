@@ -81,7 +81,11 @@ TRADE_FIELDS = (
     "fees",
     "strategy",
     "notes",
+    "fill_id",
 )
+#: A fill's own id (from the broker, the simulator or ``ledger.record_fill``),
+#: unique within its book, so one fill is never counted twice.
+_FILL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
 _STRATEGY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _./&-]{0,99}$")
 _TEXT_MAX = {"symbol": 50, "underlying": 50, "strategy": 100, "notes": 300}
 
@@ -102,6 +106,7 @@ class Trade:
     fees: float = 0.0
     strategy: str = ""
     notes: str = ""
+    fill_id: str = ""
 
     @property
     def key(self) -> str:
@@ -138,6 +143,8 @@ class Trade:
             row["strategy"] = self.strategy
         if self.notes:
             row["notes"] = self.notes
+        if self.fill_id:
+            row["fill_id"] = self.fill_id
         return row
 
 
@@ -234,6 +241,7 @@ def parse_trade(
                 "underlying",
                 "strategy",
                 "notes",
+                "fill_id",
             )
         }
     except ValueError as e:
@@ -304,6 +312,10 @@ def parse_trade(
         problems.append((where, "strike, expiry and right are for options only"))
     if itype == "future" and multiplier is None:
         problems.append((where, "a future needs its contract multiplier"))
+    if text["fill_id"] and not _FILL_ID_RE.match(text["fill_id"]):
+        problems.append(
+            (where, "fill_id: letters, digits, '_', '.', ':' or '-', up to 64")
+        )
     if problems:
         return None, problems
     return (
@@ -322,6 +334,7 @@ def parse_trade(
             fees=fees,
             strategy=text["strategy"],
             notes=text["notes"],
+            fill_id=text["fill_id"],
         ),
         [],
     )
@@ -351,10 +364,23 @@ def parse_trades(payload: Any, *, today: date | None = None) -> list[Trade]:
             ("", f'unknown key(s) {", ".join(extra)}; the file holds only "trades"')
         )
     trades: list[Trade] = []
+    fills: dict[tuple[str, str], int] = {}
     for i, row in enumerate(payload["trades"]):
         trade, found = parse_trade(row, f"trades[{i}]", today=today)
         problems += found
         if trade is not None:
+            if trade.fill_id:
+                ident = (trade.portfolio, trade.fill_id)
+                if ident in fills:
+                    problems.append(
+                        (
+                            f"trades[{i}]",
+                            f"fill_id {trade.fill_id} is already in {trade.portfolio}"
+                            f" (trades[{fills[ident]}]): one fill is recorded once",
+                        )
+                    )
+                    continue
+                fills[ident] = i
             trades.append(trade)
     trades.sort(key=lambda t: (t.date, t.portfolio))
     if not problems:

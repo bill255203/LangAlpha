@@ -19,6 +19,10 @@ Tools:
 - run_scenario: one ad-hoc scenario (equity shock, rates shock or a historical window)
 - get_factor_exposure: Fama-French five factors and momentum
 - get_performance: return, Sharpe, drawdowns and beta/alpha split of recorded P&L
+- get_ledger: positions, average cost, realised and unrealised P&L built from
+  the trades (fills), and where they disagree with positions.json
+- check_limits: a book against its risk limits, and whether a proposed trade
+  may go through (block / warn / ok)
 """
 
 from __future__ import annotations
@@ -55,7 +59,14 @@ from mcp_servers._schemas import (
 SOURCE = "nyu-risk-engine"
 PROFILE = ".agents/user/profile"
 SKILL_SCRIPTS = ".agents/skills/risk-dashboard/scripts"
-ENGINE_FILES = ("refresh.py", "positions.py", "history.py", "quantkit.py")
+ENGINE_FILES = (
+    "refresh.py",
+    "positions.py",
+    "history.py",
+    "quantkit.py",
+    "ledger.py",
+    "limits.py",
+)
 
 mcp = MCPServer("NyuRiskEngineMCP")
 
@@ -78,6 +89,8 @@ _OUT_FUND = output_model(
     ),
 )
 _OUT_PERF = output_model("NyuGetPerformanceOutput", envelope_schema(OBJECT, echo=_ECHO))
+_OUT_LEDGER = output_model("NyuGetLedgerOutput", envelope_schema(OBJECT, echo=_ECHO))
+_OUT_LIMITS = output_model("NyuCheckLimitsOutput", envelope_schema(OBJECT, echo=_ECHO))
 
 Portfolio = Annotated[str, Field(examples=["total"])]
 
@@ -143,6 +156,8 @@ def _modules() -> tuple[Any, Any]:
             _engine["refresh"] = importlib.import_module("refresh")
             _engine["quantkit"] = importlib.import_module("quantkit")
             _engine["positions"] = importlib.import_module("positions")
+            _engine["ledger"] = importlib.import_module("ledger")
+            _engine["limits"] = importlib.import_module("limits")
             _engine["dir"] = str(where)
         return _engine["refresh"], _engine["quantkit"]
 
@@ -639,6 +654,218 @@ def get_fund_risk(fund: str = "") -> _OUT_FUND:
         return make_response(_clean(data), source=SOURCE, fund=fund)
     except Exception as e:  # noqa: BLE001
         return _failed(e, fund, "fund")
+
+
+# ---------------------------------------------------------------------------
+# Fills, positions and P&L; risk limits
+# ---------------------------------------------------------------------------
+
+
+def _trades() -> list[Any]:
+    path = _profile_file("trades.json")
+    if path is None:
+        return []
+    return sys.modules["history"].parse_trades(
+        json.loads(path.read_text(encoding="utf-8"))
+    )
+
+
+@mcp.tool(annotations=READ_ONLY)
+def get_ledger(portfolio: Portfolio = "total") -> _OUT_LEDGER:
+    """Positions as the recorded fills (trades.json) make them: quantity,
+    average cost, realised P&L net of fees, unrealised P&L at the last close,
+    and where the fills and positions.json disagree.
+
+    Args:
+        portfolio: A book name, or "total" for every book with trades.
+
+    Returns:
+        dict: {portfolio, count, data, source}.
+        data: {lots, by_book, reconcile, duplicates, prices_as_of}. lots rows:
+        portfolio, key, quantity, avg_cost, price, cost_basis, realized,
+        fees, realized_net, unrealized, total_pnl, n_fills, first_date,
+        last_date. by_book: {name: {realized_net, unrealized, fees,
+        total_pnl, unpriced}}. reconcile rows: portfolio, key, from_trades,
+        in_positions, difference (empty: positions are the fills' sum).
+        duplicates: groups of alike trades without a fill_id. USD; average
+        cost. On error: {error, detail, portfolio}.
+    """
+    try:
+        _modules()
+        led = _engine["ledger"]
+        trades = _trades()
+        if not trades:
+            raise _NoData("no recorded trades: record a fill or import a blotter")
+        target = portfolio.strip().lower() or "total"
+        if target != "total":
+            trades = [t for t in trades if t.portfolio == target]
+            if not trades:
+                raise _NoData(f"no recorded trades for {target!r}")
+        lots = led.build(trades)
+        state = _book()
+        prices: dict[str, float] = {}
+        for book in {b for b, _ in lots}:
+            if book in state["books"]:
+                for h in _figures(book)["holdings"]:
+                    if h.get("price") is not None:
+                        prices[h["key"]] = h["price"]
+        rows = led.mark(lots, prices)
+        data = {
+            "lots": rows,
+            "by_book": led.totals(rows),
+            "reconcile": led.reconcile(lots, state["books"]),
+            "duplicates": [
+                [trades[i].to_row() for i in group] for group in led.duplicates(trades)
+            ],
+            "prices_as_of": state["md"].closes.index[-1].date().isoformat()
+            if len(state["md"].closes.index)
+            else None,
+        }
+        return make_response(
+            _clean(data), source=SOURCE, portfolio=target, count=len(rows)
+        )
+    except Exception as e:  # noqa: BLE001
+        return _failed(e, portfolio)
+
+
+def _book_limits(name: str) -> tuple[dict[str, Any], float | None, str]:
+    """The book's limits (defaults, then its fund's, then its own), its NAV,
+    and where the limits came from."""
+    lim = _engine["limits"]
+    path = _profile_file("funds.json")
+    if path is not None:
+        for f in json.loads(path.read_text(encoding="utf-8")).get("funds", []):
+            for b in f.get("books", []):
+                if b.get("name") == name:
+                    return (
+                        lim.effective(f.get("limits"), b.get("limits")),
+                        b.get("nav"),
+                        f"fund {f.get('fund')}",
+                    )
+    return lim.effective(), None, "defaults (provisional)"
+
+
+def _pnl_series(name: str) -> list[float] | None:
+    path = _profile_file("pnl.json")
+    if path is None:
+        return None
+    for b in sys.modules["history"].parse_pnl(
+        json.loads(path.read_text(encoding="utf-8"))
+    ):
+        if b.name == name:
+            return [sum(v for v in vals if v is not None) for _, _, vals in b.rows]
+    return None
+
+
+def _limit_rows(figures, nav, pnl, limits) -> tuple[dict[str, Any], list[dict]]:
+    lim = _engine["limits"]
+    measured = lim.measure(figures, nav, pnl)
+    return measured, lim.check(measured, limits)
+
+
+@mcp.tool(annotations=READ_ONLY)
+def check_limits(
+    portfolio: Portfolio,
+    symbol: str = "",
+    quantity: float = 0.0,
+    price: Optional[float] = None,
+    instrument_type: str = "equity",
+    theme: str = "",
+    strike: Optional[float] = None,
+    expiry: str = "",
+    right: str = "",
+    underlying: str = "",
+    multiplier: Optional[float] = None,
+) -> _OUT_LIMITS:
+    """A book against its risk limits (shares of NAV: VaR, single name,
+    theme, gross, net, worst stress, drawdown), and, given a trade, the
+    limits after it and whether it may go through. Limits and NAV come from
+    funds.json (the fund's, then the book's own); without them the
+    provisional defaults, with gross exposure standing in for NAV.
+
+    Args:
+        portfolio: A book name (not "total").
+        symbol: The traded symbol; empty checks the book as it is.
+        quantity: Signed quantity, buy + sell -.
+        price: The fill price; the last close when empty.
+        instrument_type: equity, etf, option, future...
+        theme: The theme tag a new line gets (its sector), for the theme limit.
+        strike, expiry, right, underlying, multiplier: an option's terms.
+
+    Returns:
+        dict: {portfolio, data, source}.
+        data: {nav, nav_source, limits_from, limits, now: [rows], after:
+        [rows] or null, verdict: {decision, reasons, warnings} or null}.
+        limits: every limit's warn/block and sizing (risk_per_trade,
+        stop_vol_mult, vol_window, max_weight) for quantkit.trade_plan. rows: limit,
+        what, value, warn, block, status (ok/warn/block/unknown), on.
+        decision: block (refuse: a limit past block got worse, or no new risk
+        past the drawdown block), warn, or ok. Provisional figures.
+        On error: {error, detail, portfolio}.
+    """
+    try:
+        refresh, _ = _modules()
+        lim, led = _engine["limits"], _engine["ledger"]
+        name = portfolio.strip().lower()
+        state = _book()
+        if name == "total" or name not in state["books"]:
+            raise KeyError(name)
+        limits, nav, source = _book_limits(name)
+        pnl = _pnl_series(name)
+        before = _figures(name)
+        measured, now = _limit_rows(before, nav, pnl, limits)
+        data: dict[str, Any] = {
+            "nav": measured["nav"],
+            "nav_source": measured["nav_source"],
+            "limits_from": source,
+            "limits": limits,
+            "now": now,
+            "after": None,
+            "verdict": None,
+        }
+        if symbol and quantity:
+            row = {
+                "portfolio": name,
+                "date": date.today().isoformat(),
+                "symbol": symbol,
+                "instrument_type": instrument_type,
+                "quantity": quantity,
+                "price": price if price is not None else 0.0,
+                **({"strike": strike, "expiry": expiry, "right": right,
+                    "underlying": underlying} if instrument_type == "option" else {}),
+                **({"multiplier": multiplier} if multiplier else {}),
+            }
+            hist = sys.modules["history"]
+            trade, problems = hist.parse_trade(row, "trade", today=date.today())
+            if problems:
+                raise hist.PortfolioValidationError(problems)
+            payload = json.loads(
+                _profile_file("positions.json").read_text(encoding="utf-8")
+            )
+            payload = led.apply_to_positions(
+                {"portfolios": [e for e in payload["portfolios"] if e.get("name") == name]},
+                trade,
+                theme,
+            )
+            books, _ = _engine["positions"].parse_book(payload, today=date.today())
+            after_positions = books.get(name, [])
+            md = state["md"]
+            needed = {p.price_symbol for p in after_positions if p.price_symbol}
+            if not needed <= set(md.closes.columns):
+                md = refresh.fetch_market_data(
+                    [p for ps in state["books"].values() for p in ps] + after_positions
+                )
+            after = refresh.compute_portfolio(name + "+trade", after_positions, md)
+            _, after_rows = _limit_rows(after, nav, pnl, limits)
+            gross_before = before["summary"].get("gross_exposure") or 0.0
+            gross_after = after["summary"].get("gross_exposure") or 0.0
+            data["after"] = after_rows
+            data["verdict"] = lim.pre_trade(
+                now, after_rows, adds_risk=gross_after > gross_before + 1e-6
+            )
+        return make_response(_clean(data), source=SOURCE, portfolio=name)
+    except Exception as e:  # noqa: BLE001
+        return _failed(e, portfolio)
 
 
 if __name__ == "__main__":

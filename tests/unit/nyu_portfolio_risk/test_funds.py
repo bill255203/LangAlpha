@@ -167,3 +167,87 @@ async def test_management_reads_the_fund_netted(monkeypatch):
     assert book.strategies == ("eq", "macro") and book.rows == (
         (date(2026, 1, 2), 150.0, (6.0, -2.0)),
     )
+
+
+# ---- risk limits and NAV in funds.json
+
+
+def _stored_fund(role):
+    from src.packs.nyu_risk import funds_file as ff
+
+    fund = ff.StoredFund(
+        "f1", "fund", "Fund", role,
+        {"u1": ("me@nyu.edu", "", role), "u0": ("boss@nyu.edu", "", "admin")},
+        {"eq": ("b1", None)},
+        {"gross": {"block": 3.0}},
+        {"eq": (1_000_000.0, {})},
+    )
+    return ff.Stored("u1", {"fund": fund})
+
+
+def _entry(limits=None, nav=1_000_000.0, own=None, members=None):
+    from src.packs.nyu_risk import funds_file as ff
+
+    return ff.Entry(
+        "fund", "Fund", members or {"u1": "risk", "u0": "admin"}, {"eq": None},
+        limits={"gross": {"block": 3.0}} if limits is None else limits,
+        book_risk={"eq": (nav, own or {})},
+    )
+
+
+async def test_funds_file_shows_limits_and_nav():
+    from src.packs.nyu_risk import funds_file as ff
+
+    content, _ = ff.FundsFile().render(_stored_fund("risk"))
+    fund = json.loads(content)["funds"][0]
+    assert fund["limits"] == {"gross": {"block": 3.0}}
+    assert fund["books"] == [{"name": "eq", "pm": None, "nav": 1000000}]
+
+
+async def test_risk_sets_limits_and_nav_but_nothing_else():
+    from src.packs.nyu_risk import funds_file as ff
+
+    file = ff.FundsFile()
+    stored = _stored_fund("risk")
+    assert not file.plan(None, [_entry(members={"u1": "risk", "u0": "admin"})], stored).changes
+    plan = file.plan(None, [_entry(limits={"gross": {"block": 2.5}}, nav=2e6, own={"net": {"warn": 0.3}})], stored)
+    (st, e), = plan.changes.update
+    assert e.book_risk["eq"] == (2e6, {"net": {"warn": 0.3}})
+    with pytest.raises(UserDataValidationError) as err:
+        file.plan(None, [_entry(members={"u1": "admin", "u0": "admin"})], stored)
+    assert "only an admin changes a fund" in err.value.hint
+    for role in ("pm", "viewer"):
+        with pytest.raises(UserDataValidationError) as err:
+            file.plan(None, [_entry(nav=5e6, members={"u1": role, "u0": "admin"})], _stored_fund(role))
+        assert "admin or risk sets limits" in err.value.hint
+
+
+async def test_funds_file_checks_limit_entries(monkeypatch):
+    from contextlib import asynccontextmanager
+
+    import src.server.pack_api.db as db
+    from src.packs.nyu_risk import funds
+    from src.packs.nyu_risk import funds_file as ff
+
+    @asynccontextmanager
+    async def conn():
+        yield None
+
+    async def rows(_conn, _query, *params):
+        return [{"user_id": "u1", "email": "me@nyu.edu"}]
+
+    monkeypatch.setattr(db, "get_db_connection", conn)
+    monkeypatch.setattr(funds, "rows", rows)
+    file = ff.FundsFile()
+    good = {"funds": [{"fund": "fund", "members": [{"email": "me@nyu.edu", "role": "admin"}],
+                       "limits": {"sizing": {"risk_per_trade": 0.01}},
+                       "books": [{"name": "eq", "pm": None, "nav": 5e6, "limits": {"gross": {"warn": 2}}}]}]}
+    (entry,) = await file.parse("u1", None, json.dumps(good), None)
+    assert entry.limits == {"sizing": {"risk_per_trade": 0.01}}
+    assert entry.book_risk["eq"] == (5e6, {"gross": {"warn": 2.0}})
+    bad = json.loads(json.dumps(good))
+    bad["funds"][0]["books"][0].update(nav=-1, limits={"leverage": {"warn": 1}}, color="red")
+    with pytest.raises(UserDataValidationError) as err:
+        await file.parse("u1", None, json.dumps(bad), None)
+    found = " ".join(w + " " + m for w, m in err.value.problems)
+    assert "nav" in found and "unknown limit" in found and "color" in found

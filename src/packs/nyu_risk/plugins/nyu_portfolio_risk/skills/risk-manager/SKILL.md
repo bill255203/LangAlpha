@@ -1,6 +1,6 @@
 ---
 name: risk-manager
-description: "Risk manager's read of one book or every book: what the risk is today (exposure, beta, VaR/ES, Greeks, stress, factor tilts) from the risk engine, which limits or concentrations stand out, and a short list of concrete adjustments with the risk each one removes. Also reviews a proposed trade against the book. Works alone or as the risk-manager subagent. Triggers on risk check, how risky is my book, what is my VaR, review my portfolio risk, what should I trim, reduce risk, hedge suggestion, is this trade too big, check this trade against my book."
+description: "Risk manager's read of one book or every book: what the risk is today (exposure, beta, VaR/ES, Greeks, stress, factor tilts) from the risk engine, which of the fund's risk limits are at warn or block, and a short list of concrete adjustments with the risk each one removes. Also checks a proposed trade against the limits (ok, warn, block) and reports P&L from the recorded fills. Works alone or as the risk-manager subagent. Triggers on risk check, how risky is my book, what is my VaR, review my portfolio risk, what should I trim, reduce risk, hedge suggestion, is this trade too big, check this trade against my book."
 ---
 
 # Risk manager
@@ -27,18 +27,9 @@ Read `summary` (gross, net, long, short, beta-adjusted exposure), `var` (1-day 9
 
 ## 3. What stands out
 
-Check each and keep only the ones that hit. Thresholds are this skill's defaults until the fund sets limits; say they are defaults.
+The limits decide, not you: `check_limits(book)` (from `tools.nyu_risk_engine`) returns each limit's value as a share of NAV, its warn and block levels and a status. Report every limit at `warn` or `block`, with `on` (the name or theme it is about). Say where the limits came from (`limits_from`: the fund's, or the provisional defaults) and the NAV used (`nav_source`: when gross stands in for NAV, say so).
 
-| Check | Flag when |
-|---|---|
-| VaR | 1-day 99% VaR above 2% of gross |
-| Worst stress | a fixed scenario loses more than 10% of gross |
-| Single name | one position above 10% of gross, or the top five above 40% |
-| Theme or strategy | one tag above 30% of gross |
-| Beta | beta-adjusted net above 1.2× or below -0.5× gross for a book that is not meant to be short |
-| Factor tilt | a factor beta with |t| > 2 and |beta| > 0.5 |
-| Options | vega or gamma that the worst scenario turns into a loss above 5% of gross |
-| Gaps | lines out of VaR (`gaps`): name them; the VaR understates by their size |
+Two more things to name, with no fixed threshold: factor betas with |t| > 2 (from `factors`), and lines out of VaR (`gaps`): the VaR understates by their size.
 
 ## 4. Adjustments
 
@@ -50,11 +41,15 @@ At most five, ordered by the risk they remove. Each one: the action in a line ("
 
 ## 5. Reviewing a proposed trade
 
-Given a trade (symbol, side, quantity, price, stop), say whether the book can take it: its notional as a share of gross after the trade, whether it breaches a single-name or theme check above, the loss at its stop as a share of today's VaR, and whether it adds to or offsets the book's largest exposure (same theme or high correlation with a top-five holding, from `qk.closes` 1-year correlation). Verdict: **fits**, **fits if resized to N**, or **does not fit**, with the one reason.
+Given a trade (symbol, side, quantity, price, theme), call `check_limits(book, symbol=..., quantity=<signed>, price=..., theme=...)` and give its `verdict`: **ok**, **warn** (which limits it pushes past warn) or **block** (which limit, past block, it makes worse). A blocked trade is not recorded. When it is blocked or warns, find the largest size that is **ok** by trying smaller quantities, and offer it. Also say whether it adds to the book's largest exposure.
+
+## 6. P&L since the first fill
+
+When the user asks what the book made or what a position cost, quote `get_ledger(book)`: quantity, average cost, realised (net of fees) and unrealised P&L by line, `by_book` totals, and any `reconcile` or `duplicates` rows as problems to raise, never to fix.
 
 ## Write it
 
 - Headline: the book, its VaR and the one thing that matters most, in two lines.
-- A table of the checks that hit, then the adjustments.
+- A table of the limits at warn or block (value, warn, block, on), then the adjustments.
 - Every VaR, ES and stress number labelled provisional (暫定), with `summary.prices_as_of`.
 - Working as a subagent: return the same, plus the raw figures you quoted as a short JSON block, so the main agent can pass them on.

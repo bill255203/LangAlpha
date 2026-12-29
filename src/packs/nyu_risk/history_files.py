@@ -72,7 +72,7 @@ def _version(text: str) -> str:
 
 _SELECT_TRADES = """
     SELECT book_id::text, trade_date, symbol, instrument_type, quantity, price, strike,
-           expiry, option_right, underlying, multiplier, fees, strategy, notes
+           expiry, option_right, underlying, multiplier, fees, strategy, notes, fill_id
     FROM nyu_trades
     WHERE book_id = ANY(%s::uuid[])
     ORDER BY trade_order
@@ -83,7 +83,9 @@ _TRADES_README = """\
 
 The trades of every book the user reaches (see positions.json), one a line,
 oldest first. Quantity is signed: buy +, sell -. Add a trade blotter or a
-single trade through the import-portfolio skill; a trade's portfolio names
+single trade through the import-portfolio skill, a new fill through
+`ledger.record_fill` (it checks the risk limits first). `fill_id`, optional,
+is the fill's own id and may appear once per book. A trade's portfolio names
 its book (a new name is a new book in the user's personal fund). Leave the
 trades of a read-only book as they are. The server checks every save and
 keeps nothing until all of it passes. At most 240 KB as saved (about 1,500
@@ -115,6 +117,7 @@ def _trade(name: str, row: dict[str, Any]) -> Any:
         fees=float(row["fees"]),
         strategy=row["strategy"],
         notes=row["notes"],
+        fill_id=row["fill_id"],
     )
 
 
@@ -182,6 +185,7 @@ class TradesFile(BookFile):
                 t.fees,
                 t.strategy,
                 t.notes,
+                t.fill_id,
             )
             for order, t in enumerate(items)
         ]
@@ -193,8 +197,9 @@ class TradesFile(BookFile):
                     INSERT INTO nyu_trades (
                         book_id, trade_order, trade_date, symbol,
                         instrument_type, quantity, price, strike, expiry,
-                        option_right, underlying, multiplier, fees, strategy, notes
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        option_right, underlying, multiplier, fees, strategy, notes,
+                        fill_id
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """,
                     values,
                 )

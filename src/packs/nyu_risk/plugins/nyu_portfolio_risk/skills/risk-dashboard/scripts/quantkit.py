@@ -27,6 +27,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import history  # noqa: E402
+import limits  # noqa: E402
 import refresh  # noqa: E402
 
 # Re-exported: the data and pricing every skill shares.
@@ -617,11 +618,12 @@ def trade_plan(
     side: str,
     capital: float,
     *,
-    risk_pct: float = 0.005,
-    stop_mult: float = 2.0,
-    window: int = 20,
-    max_weight: float = 0.10,
+    risk_pct: float | None = None,
+    stop_mult: float | None = None,
+    window: int | None = None,
+    max_weight: float | None = None,
     lot: int = 1,
+    sizing: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Size one trade so that hitting its stop loses ``risk_pct`` of ``capital``.
 
@@ -631,7 +633,16 @@ def trade_plan(
     down to ``lot``, then capped so the position is at most ``max_weight`` of
     ``capital``; ``capped`` says when the cap bound. A proposal's arithmetic,
     not an order.
+
+    Defaults come from ``sizing`` (``check_limits``' ``limits.sizing`` for the
+    book: the fund's numbers), else ``limits.effective()["sizing"]``; an
+    argument given wins over both.
     """
+    s = {**limits.effective()["sizing"], **(sizing or {})}
+    risk_pct = s["risk_per_trade"] if risk_pct is None else risk_pct
+    stop_mult = s["stop_vol_mult"] if stop_mult is None else stop_mult
+    window = int(s["vol_window"] if window is None else window)
+    max_weight = s["max_weight"] if max_weight is None else max_weight
     side = side.lower()
     if side not in ("buy", "sell"):
         raise ValueError("side is 'buy' or 'sell'")

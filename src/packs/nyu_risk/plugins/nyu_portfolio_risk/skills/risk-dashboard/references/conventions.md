@@ -35,6 +35,27 @@ Two more files of the profile folder, written only through import-portfolio and 
 
 Read both with code, never whole into the conversation (each up to 240 KB): `sys.path.insert(0, "dashboard")`, `import history`, then `history.load_trades()` and `history.load_pnl()` (each `PnlBook` has `strategies` and `rows` of `(date, gross, values)`).
 
+## Fills, positions and P&L
+
+`trades.json` is the record of fills; `ledger.py` turns it into what each book holds at average cost, with realised P&L (net of fees) and unrealised P&L at the last close. Read it through the engine's `get_ledger(book)`, which also lists `reconcile` (where `positions.json` is not the fills' sum: report it, never fix it by editing either file) and `duplicates` (alike trades without a `fill_id`: likely one fill entered twice; ask). A `fill_id` may appear once per book; the server refuses a second.
+
+A new fill is recorded only when the user gives or approves it, and only as a simulated fill in their own files, never an order: `ledger.record_fill(fill, check=...)` runs the risk limits first, then writes `trades.json` and `positions.json` together (a refused positions save puts the trades back). Use the check from "Risk limits". A blocked fill writes nothing: say which limit and why. Daily P&L (`pnl.json`) stays imported history; the ledger's P&L is since the first fill.
+
+## Risk limits
+
+Limits are shares of a book's NAV with a warn and a block level: `var_99_1d`, `single_name` (a stock with its options), `sector_net` (by `theme`), `gross`, `net`, `stress_loss`, `drawdown`. A fund sets them, and a book its own on top, in `funds.json` (`limits` and the book's `nav`; admins and the risk role write them). Unset, `limits.py`'s defaults stand and are provisional (暫定); without a `nav`, gross exposure stands in and the engine says so. Quote `check_limits(book)` from the engine, never your own thresholds. Given a trade, it returns the limits after it and `verdict.decision`: `block` (a limit past block got worse, or new risk past the drawdown block), `warn`, or `ok`. A trade that reduces a breach is allowed. `limits.sizing` is how the trader sizes a proposal (risk per trade, stop in daily standard deviations, window); its position cap is the single-name block level.
+
+```python
+from tools.nyu_risk_engine import check_limits
+def limits_check(trade, theme):
+    r = check_limits(trade.portfolio, symbol=trade.symbol, quantity=trade.quantity, price=trade.price,
+                     instrument_type=trade.instrument_type, theme=theme, strike=trade.strike,
+                     expiry=trade.expiry.isoformat() if trade.expiry else "", right=trade.right or "",
+                     underlying=trade.underlying or "", multiplier=trade.multiplier)
+    if "error" in r: return {"decision": "block", "reasons": [r["detail"]], "warnings": []}
+    return r["data"]["verdict"]
+```
+
 ## Position fields
 
 `{"portfolios": [{"name": ..., "fund": ..., "pm": ..., "positions": [{field: value, ...}]}]}`. A portfolio's `name` is lower-case `a-z 0-9 _ -`; `total` is reserved. Leave out a field that does not apply.
