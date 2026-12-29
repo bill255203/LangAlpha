@@ -2,16 +2,18 @@
 
 Portfolio risk for PMs and risk managers, as one pack:
 
-- the `nyu-portfolio-risk` bundle in `plugins/` here: six skills, the refresh script and positions schema, a dashboard page and example portfolios;
-- the agent part that registers the skills;
-- funds that people share (`nyu_funds`), each person's membership and role in them (`nyu_fund_members`: admin, risk, pm, viewer, management; management reads only a fund's total, every book netted into one read-only `<fund>-aggregate` book with its P&L by book) and the books (portfolios) each fund holds (`nyu_books`), with everyone's personal fund for books no one else sees (`funds.py`, its own chain in `migrations/versions`). Each person's files show every book they reach, a read-only one marked `"access": "read"`; a save rewrites only the books it changed, refuses one the writer may only read, and is serialized against the fund's other writers by a lock per fund (`book_files.py`). `funds.json` lists the funds, members and roles, and a fund's admin changes them by editing it (`funds_file.py`);
+- the `nyu-portfolio-risk` bundle in `plugins/` here: nine skills, the refresh script and positions schema, a dashboard page and example portfolios;
+- the agent part that registers the skills and two subagents (`subagents.py`): `risk-manager` (reads a book against its limits, suggests adjustments, reviews a trade) and `trader` (researches one symbol, returns a sized trade proposal). Each preloads its skill; neither reaches a brokerage connection, and nothing here places an order;
+- funds that people share (`nyu_funds`), each person's membership and role in them (`nyu_fund_members`: admin, risk, pm, viewer, management; management reads only a fund's total, every book netted into one read-only `<fund>-aggregate` book with its P&L by book) and the books (portfolios) each fund holds (`nyu_books`), with everyone's personal fund for books no one else sees (`funds.py`, its own chain in `migrations/versions`). Each person's files show every book they reach, a read-only one marked `"access": "read"`; a save rewrites only the books it changed, refuses one the writer may only read, and is serialized against the fund's other writers by a lock per fund (`book_files.py`). `funds.json` lists the funds, members and roles, and a fund's admin changes them by editing it (`funds_file.py`). It also holds each fund's risk `limits`, a book's own on top, and each book's `nav`, which admins and the risk role set (checked by `skills/risk-dashboard/scripts/limits.py`);
 - the books' positions in `nyu_positions`, shown to the agent as `.agents/user/profile/positions.json` (`positions_file.py`). A save is checked by `skills/risk-dashboard/scripts/positions.py`, the same schema `refresh.py` reads with, which the server loads by its path because only a skill's folder reaches the computer;
-- the books' trades and daily P&L by strategy in `nyu_trades` and `nyu_pnl_daily`, shown as `trades.json` and `pnl.json` (`history_files.py`, checked by `skills/risk-dashboard/scripts/history.py`). They pass the computer's file mount, which holds 256 KB a file, so each is capped at 240 KB as saved (about two years of a few books); a longer history needs another channel than the profile folder;
-- the risk engine as an MCP server, `nyu_risk_engine` (`risk_engine_mcp_server.py`, declared in the bundle's `mcp.json`): seven read-only tools (`list_portfolios`, `get_risk`, `get_stress`, `run_scenario`, `get_factor_exposure`, `get_performance`, `get_fund_risk`) that run on the computer and call `refresh.py` and `quantkit.py` from the installed risk-dashboard skill, so a tool's figure and the dashboard's agree. Only the server's own file reaches the computer's server folder, which is why it finds the engine through the skill; positions come from the profile folder, so each person's engine sees the books they reach;
-- `skills/risk-dashboard/scripts/quantkit.py`, the analysis functions the skills call (Black-Litterman, HRP, minimum CVaR, regimes, performance, beta split, Fama-French factor exposure), so two runs give one answer;
+- the books' trades and daily P&L by strategy in `nyu_trades` and `nyu_pnl_daily`, shown as `trades.json` and `pnl.json` (`history_files.py`, checked by `skills/risk-dashboard/scripts/history.py`). A trade may carry a `fill_id`, unique per book, so one fill is never counted twice. They pass the computer's file mount, which holds 256 KB a file, so each is capped at 240 KB as saved (about two years of a few books); a longer history needs another channel than the profile folder;
+- the risk engine as an MCP server, `nyu_risk_engine` (`risk_engine_mcp_server.py`, declared in the bundle's `mcp.json`): nine read-only tools (`list_portfolios`, `get_risk`, `get_stress`, `run_scenario`, `get_factor_exposure`, `get_performance`, `get_fund_risk`, `get_ledger`, `check_limits`) that run on the computer and call `refresh.py` and `quantkit.py` from the installed risk-dashboard skill, so a tool's figure and the dashboard's agree. Only the server's own file reaches the computer's server folder, which is why it finds the engine through the skill; positions come from the profile folder, so each person's engine sees the books they reach;
+- `skills/risk-dashboard/scripts/quantkit.py`, the analysis functions the skills call (Black-Litterman, HRP, minimum CVaR, regimes, performance with the risk-free rate from `^IRX`, beta split, Fama-French factor exposure, trade sizing), so two runs give one answer;
+- `skills/risk-dashboard/scripts/ledger.py`: positions, average cost, realised and unrealised P&L from the recorded fills, reconciled against `positions.json`; `record_fill` writes a simulated fill to both files only after the limits allow it;
+- `skills/risk-dashboard/scripts/limits.py`: the risk limits (shares of NAV, warn and block; the defaults are provisional) and trade sizing, and whether a trade may go through (`check_limits` in the engine). Without a book's `nav`, gross exposure stands in for it;
 - `skills/import-portfolio/scripts/simulate.py`, a simulated four-PM fund whose trades end at today's positions and whose daily P&L is what they made at real closes.
 
-No MCP server and no routes; the quant packages are in the base sandbox image (`DEFAULT_DEPENDENCIES`, `Dockerfile.sandbox`). Positions, trades and P&L get in through the `import-portfolio` skill (any file the user attaches, the examples or the simulated fund).
+No routes; the quant packages are in the base sandbox image (`DEFAULT_DEPENDENCIES`, `Dockerfile.sandbox`). Positions, trades and P&L get in through the `import-portfolio` skill (any file the user attaches, the examples or the simulated fund).
 
 ## What you can ask
 
@@ -23,6 +25,8 @@ No MCP server and no routes; the quant packages are in the base sandbox image (`
 | `scenario-regime` | "What if 2008 happened again?"; "rates +100bp"; "oil +30%"; "are we in a high-volatility regime?" |
 | `portfolio-construction` | "Optimise pm_equity"; "Black-Litterman with NVDA at 15% a year"; "what are the HRP weights?" (suggestions only, never orders) |
 | `performance-attribution` | "How has this book done?"; "Sharpe and max drawdown?"; "was it beta or alpha?"; "which strategy made the most?" |
+| `risk-manager` | "How risky is pm_equity?"; "which limits are we near?"; "can this book take 5,000 NVDA?"; "what has this book made since the first fill?" |
+| `trade-proposal` | "Give me a trade on AMD"; "should I short XLE, and how much?" (a proposal with size and stop, never an order; recorded as a simulated fill only on your word) |
 | `fund-oversight` | "Which PM carries the fund's risk?"; "how much do the books diversify each other?"; "how could we split capital?"; management: "how is the fund doing?" |
 
 The dashboard shows risk only (exposure, concentration, correlation, VaR/ES, Greeks, stress, data gaps); return analysis is asked for through `performance-attribution`.
@@ -38,7 +42,20 @@ packs:
   - nyu_risk
 ```
 
-and `APP_ENV=<name>` in `.env`. It needs finance: its skills read finance's market data tools and `dashboard-page`. Create its table with `python -m src.packs.migrate upgrade` (`make migrate`; the Docker entrypoint runs it). A computer made before the image gained the quant packages keeps its old image until it is recreated.
+and `APP_ENV=<name>` in `.env`. It needs finance: its skills read finance's market data tools and `dashboard-page`. Create its tables with `python -m src.packs.migrate upgrade` (`make migrate`; the Docker entrypoint runs it). A computer made before the image gained the quant packages keeps its old image until it is recreated.
+
+## Without an API key
+
+- **Risk figures need none.** `refresh.py` prices from Yahoo Finance and takes factors from the Kenneth French library, so exposure, VaR/ES, Greeks, stress and factor exposure run without a key:
+
+  ```bash
+  uv run python src/packs/nyu_risk/plugins/nyu_portfolio_risk/skills/risk-dashboard/scripts/refresh.py \
+    --positions src/packs/nyu_risk/plugins/nyu_portfolio_risk/skills/import-portfolio/examples/positions.json \
+    --out /tmp/nyu-risk
+  ```
+
+- **Talking to the agent needs a model**, and with it the skills and both subagents: a Claude or ChatGPT subscription sign-in, a coding plan, an API key or a local model (the root `README.md`).
+- **The macro calendar and indicators need the FMP key**, and FRED series `FRED_API_KEY`. Without them the reviews say the macro calendar is unavailable.
 
 ## Tests
 
