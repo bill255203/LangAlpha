@@ -200,3 +200,26 @@ def test_risk_free_rate_never_falls_back_to_zero(qk, monkeypatch):
     monkeypatch.setattr(qk, "closes", down)
     with pytest.raises(LookupError):
         qk.risk_free_rate()
+
+
+def test_cap_weights_moves_the_excess_and_refuses_the_impossible(qk):
+    w = pd.Series({"A": 0.5, "B": 0.2, "C": 0.1, "D": 0.1, "E": 0.05, "F": 0.05})
+    capped = qk.cap_weights(w, 0.3)
+    assert capped.sum() == pytest.approx(1.0) and capped.max() <= 0.3 + 1e-9
+    assert capped["B"] / capped["C"] == pytest.approx(2.0), "the excess goes pro rata"
+    themed = qk.cap_weights(w, 0.3, {"A": "t", "B": "t", "C": "t"}, 0.5)
+    assert themed[["A", "B", "C"]].sum() == pytest.approx(0.5) and themed.sum() == pytest.approx(1.0)
+    with pytest.raises(ValueError):
+        qk.cap_weights(w.iloc[:3], 0.3)
+
+
+def test_black_litterman_can_refuse_to_loosen(qk):
+    pytest.importorskip("pypfopt")
+    idx = pd.bdate_range(end="2026-12-24", periods=500)
+    rng = np.random.default_rng(2)
+    px = pd.DataFrame({s: 100 * np.cumprod(1 + rng.normal(0, 0.01, len(idx))) for s in "ABC"}, index=idx)
+    caps = {s: 1e9 for s in "ABC"}
+    with pytest.raises(ValueError, match="no portfolio within"):
+        qk.black_litterman(px, caps, bounds=(0.0, 0.30), loosen=False)
+    loose = qk.black_litterman(px, caps, bounds=(0.0, 0.30))
+    assert loose["note"].startswith("retried")

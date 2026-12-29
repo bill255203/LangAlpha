@@ -23,6 +23,9 @@ Tools:
   the trades (fills), and where they disagree with positions.json
 - check_limits: a book against its risk limits, and whether a proposed trade
   may go through (block / warn / ok)
+- optimize_book: fixed target weights for a book's stocks and ETFs (Black-
+  Litterman, HRP, minimum CVaR) within its limits, the draft orders to get
+  there, and the limits after them
 """
 
 from __future__ import annotations
@@ -91,6 +94,7 @@ _OUT_FUND = output_model(
 _OUT_PERF = output_model("NyuGetPerformanceOutput", envelope_schema(OBJECT, echo=_ECHO))
 _OUT_LEDGER = output_model("NyuGetLedgerOutput", envelope_schema(OBJECT, echo=_ECHO))
 _OUT_LIMITS = output_model("NyuCheckLimitsOutput", envelope_schema(OBJECT, echo=_ECHO))
+_OUT_OPT = output_model("NyuOptimizeBookOutput", envelope_schema(OBJECT, echo=_ECHO))
 
 Portfolio = Annotated[str, Field(examples=["total"])]
 
@@ -782,6 +786,48 @@ def _limit_rows(figures, nav, pnl, limits) -> tuple[dict[str, Any], list[dict]]:
     return measured, lim.check(measured, limits)
 
 
+def _after_trades(
+    name: str,
+    rows: list[dict[str, Any]],
+    theme: str,
+    before: dict[str, Any],
+    now: list[dict],
+    nav: float | None,
+    pnl: list[float] | None,
+    limits: dict[str, Any],
+) -> tuple[list[dict], dict[str, Any]]:
+    """The book's limit rows after ``rows`` (trades without portfolio and
+    date) and the verdict on them all together."""
+    refresh, _ = _modules()
+    lim, led = _engine["limits"], _engine["ledger"]
+    hist = sys.modules["history"]
+    state = _book()
+    payload = json.loads(_profile_file("positions.json").read_text(encoding="utf-8"))
+    payload = {"portfolios": [e for e in payload["portfolios"] if e.get("name") == name]}
+    for i, r in enumerate(rows):
+        trade, problems = hist.parse_trade(
+            {"portfolio": name, "date": date.today().isoformat(), **r},
+            f"trade[{i}]",
+            today=date.today(),
+        )
+        if problems:
+            raise hist.PortfolioValidationError(problems)
+        payload = led.apply_to_positions(payload, trade, theme)
+    books, _ = _engine["positions"].parse_book(payload, today=date.today())
+    after_positions = books.get(name, [])
+    md = state["md"]
+    needed = {p.price_symbol for p in after_positions if p.price_symbol}
+    if not needed <= set(md.closes.columns):
+        md = refresh.fetch_market_data(
+            [p for ps in state["books"].values() for p in ps] + after_positions
+        )
+    after = refresh.compute_portfolio(name + "+trades", after_positions, md)
+    _, after_rows = _limit_rows(after, nav, pnl, limits)
+    gross_before = before["summary"].get("gross_exposure") or 0.0
+    gross_after = after["summary"].get("gross_exposure") or 0.0
+    return after_rows, lim.pre_trade(now, after_rows, adds_risk=gross_after > gross_before + 1e-6)
+
+
 @mcp.tool(annotations=READ_ONLY)
 def check_limits(
     portfolio: Portfolio,
@@ -844,8 +890,6 @@ def check_limits(
         }
         if symbol and quantity:
             row = {
-                "portfolio": name,
-                "date": date.today().isoformat(),
                 "symbol": symbol,
                 "instrument_type": instrument_type,
                 "quantity": quantity,
@@ -854,34 +898,175 @@ def check_limits(
                     "underlying": underlying} if instrument_type == "option" else {}),
                 **({"multiplier": multiplier} if multiplier else {}),
             }
-            hist = sys.modules["history"]
-            trade, problems = hist.parse_trade(row, "trade", today=date.today())
-            if problems:
-                raise hist.PortfolioValidationError(problems)
-            payload = json.loads(
-                _profile_file("positions.json").read_text(encoding="utf-8")
-            )
-            payload = led.apply_to_positions(
-                {"portfolios": [e for e in payload["portfolios"] if e.get("name") == name]},
-                trade,
-                theme,
-            )
-            books, _ = _engine["positions"].parse_book(payload, today=date.today())
-            after_positions = books.get(name, [])
-            md = state["md"]
-            needed = {p.price_symbol for p in after_positions if p.price_symbol}
-            if not needed <= set(md.closes.columns):
-                md = refresh.fetch_market_data(
-                    [p for ps in state["books"].values() for p in ps] + after_positions
-                )
-            after = refresh.compute_portfolio(name + "+trade", after_positions, md)
-            _, after_rows = _limit_rows(after, nav, pnl, limits)
-            gross_before = before["summary"].get("gross_exposure") or 0.0
-            gross_after = after["summary"].get("gross_exposure") or 0.0
+            after_rows, verdict = _after_trades(name, [row], theme, before, now, nav, pnl, limits)
             data["after"] = after_rows
-            data["verdict"] = lim.pre_trade(
-                now, after_rows, adds_risk=gross_after > gross_before + 1e-6
-            )
+            data["verdict"] = verdict
+        return make_response(_clean(data), source=SOURCE, portfolio=name)
+    except Exception as e:  # noqa: BLE001
+        return _failed(e, portfolio)
+
+
+METHODS = ("black_litterman", "hrp", "min_cvar")
+
+
+def _market_caps(symbols: list[str], fallback: dict[str, float]) -> tuple[dict[str, float], str]:
+    """Market caps for the Black-Litterman prior from Yahoo; the book's own
+    exposures when any is missing."""
+    try:
+        import yfinance as yf
+
+        caps = {s: float(yf.Ticker(s).fast_info["market_cap"]) for s in symbols}
+        if all(v and math.isfinite(v) and v > 0 for v in caps.values()):
+            return caps, "Yahoo market caps"
+    except Exception:  # noqa: BLE001
+        pass
+    return fallback, "the book's current exposures (market caps unavailable)"
+
+
+@mcp.tool(annotations=READ_ONLY)
+def optimize_book(
+    portfolio: Portfolio,
+    methods: list[str] = list(METHODS),
+    views: Optional[dict[str, float]] = None,
+    confidences: Optional[list[float]] = None,
+    rf: Optional[float] = None,
+) -> _OUT_OPT:
+    """Target weights for a book's stocks and ETFs by fixed methods, kept
+    within the book's limits, with the draft orders that reach them and the
+    limits after those orders. Same inputs, same weights. Suggestions only:
+    the drafts are never sent anywhere.
+
+    The universe is the book's long equity and ETF lines with 400+ days of
+    prices; other lines stay as they are. The weights split today's value of
+    that sleeve. Caps from check_limits: single_name block and sector_net
+    block, as shares of NAV, turned into shares of the sleeve. A method that
+    can't meet them is reported as failed, never loosened.
+
+    Args:
+        portfolio: A book name (not "total").
+        methods: Any of black_litterman, hrp, min_cvar.
+        views: Black-Litterman absolute views, annual returns, e.g. {"NVDA": 0.15}.
+        confidences: One 0-1 confidence a view (Idzorek), default 0.5.
+        rf: Annual risk-free rate; left out, the latest ^IRX (error if unreadable).
+
+    Returns:
+        dict: {portfolio, data, source}.
+        data: {universe, excluded, sleeve_value, nav, nav_source, caps:
+        {max_weight, theme_cap}, rf, rf_source, prior_source, current:
+        {symbol: weight}, methods: {name: {weights, metrics, orders,
+        verdict, limits_after, note} or {error}}}. metrics: ann_return,
+        ann_vol, sharpe, var99_1d, top5_weight, effective_n, beta,
+        turnover. orders: {symbol, side, quantity, price, notional}, whole
+        shares at the last close. verdict: check_limits' decision on all the
+        orders together. On error: {error, detail, portfolio}.
+    """
+    try:
+        refresh, qk = _modules()
+        lim = _engine["limits"]
+        name = portfolio.strip().lower()
+        state = _book()
+        if name == "total" or name not in state["books"]:
+            raise KeyError(name)
+        unknown = [m for m in methods if m not in METHODS]
+        if unknown or not methods:
+            return make_error("invalid_argument", f"methods are {', '.join(METHODS)}", portfolio=portfolio)
+        limits, nav, source = _book_limits(name)
+        pnl = _pnl_series(name)
+        before = _figures(name)
+        measured, now = _limit_rows(before, nav, pnl, limits)
+        nav_used = measured["nav"]
+        theme_of: dict[str, str] = {}
+        kind: dict[str, str] = {}
+        value: dict[str, float] = {}
+        price: dict[str, float] = {}
+        for h in before["holdings"]:
+            if (
+                h["instrument_type"] in ("equity", "etf")
+                and h["quantity"] > 0
+                and h.get("price")
+                and h.get("currency", "USD") == "USD"
+            ):
+                sym = h["symbol"]
+                value[sym] = value.get(sym, 0.0) + h["quantity"] * h["price"]
+                price[sym] = h["price"]
+                kind[sym] = h["instrument_type"]
+                # Untagged names have no theme limit (as in check_limits).
+                theme_of[sym] = h.get("theme") or f"(none) {sym}"
+        closes = state["md"].closes
+        cols = [s for s in value if s in closes.columns]
+        rets = qk.returns(closes[cols]) if cols else qk.pd.DataFrame()
+        universe = list(rets.columns)
+        excluded = sorted(set(value) - set(universe))
+        if len(universe) < 2:
+            raise _NoData("fewer than two stocks or ETFs with 400 days of prices: nothing to optimise")
+        sleeve = sum(value[s] for s in universe)
+        current = qk.pd.Series({s: value[s] / sleeve for s in universe})
+        max_w = min(1.0, limits["single_name"]["block"] * nav_used / sleeve)
+        theme_cap = min(1.0, limits["sector_net"]["block"] * nav_used / sleeve)
+        themes = {s: theme_of[s] for s in universe}
+        if rf is None:
+            try:
+                rf, as_of = qk.risk_free_rate()
+            except LookupError as e:
+                return make_error("upstream_error", f"{e}; pass rf", portfolio=portfolio)
+            rf_source = f"^IRX close {as_of}"
+        else:
+            rf_source = "given"
+        bench = closes["SPY"].pct_change().reindex(rets.index) if "SPY" in closes else None
+        caps, prior_source = (None, None)
+        out: dict[str, Any] = {}
+        for m in methods:
+            try:
+                if m == "black_litterman":
+                    caps, prior_source = _market_caps(universe, {s: value[s] for s in universe})
+                    r = qk.black_litterman(
+                        closes[universe].loc[rets.index], caps, views or None, confidences,
+                        themes=themes, theme_cap=theme_cap, bounds=(0.0, max_w), rf=rf, loosen=False,
+                    )
+                    w, note = r["weights"], r["note"]
+                elif m == "hrp":
+                    w, note = qk.hrp(rets, max_weight=max_w, themes=themes, theme_cap=theme_cap), "HRP, then capped"
+                else:
+                    w, note = qk.min_cvar(rets, themes=themes, theme_cap=theme_cap, max_weight=max_w, rf=rf), "minimum CVaR 99%"
+                w = w.reindex(universe).fillna(0.0)
+                w = w / w.sum()
+                orders = []
+                for s_ in universe:
+                    target = round(w[s_] * sleeve / price[s_])
+                    held = round(value[s_] / price[s_])
+                    q = target - held
+                    if q:
+                        orders.append({"symbol": s_, "side": "buy" if q > 0 else "sell", "quantity": abs(int(q)),
+                                       "price": price[s_], "notional": abs(q) * price[s_]})
+                rows = [{"symbol": o["symbol"], "instrument_type": kind[o["symbol"]],
+                         "quantity": o["quantity"] if o["side"] == "buy" else -o["quantity"],
+                         "price": o["price"]} for o in orders]
+                after_rows, verdict = (now, {"decision": "ok", "reasons": [], "warnings": []}) if not rows else \
+                    _after_trades(name, rows, "", before, now, nav, pnl, limits)
+                out[m] = {
+                    "weights": {k: round(float(v), 6) for k, v in w.items() if v > 1e-6},
+                    "metrics": qk.weight_metrics(w, rets, bench, current, rf),
+                    "orders": orders,
+                    "verdict": verdict,
+                    "limits_after": after_rows,
+                    "note": note,
+                }
+            except Exception as e:  # noqa: BLE001 - one method's failure is a result
+                out[m] = {"error": f"{type(e).__name__}: {str(e)[:300]}"}
+        data = {
+            "universe": universe,
+            "excluded": excluded,
+            "sleeve_value": sleeve,
+            "nav": nav_used,
+            "nav_source": measured["nav_source"],
+            "limits_from": source,
+            "caps": {"max_weight": max_w, "theme_cap": theme_cap},
+            "rf": rf,
+            "rf_source": rf_source,
+            "prior_source": prior_source,
+            "current": {k: round(float(v), 6) for k, v in current.items()},
+            "methods": out,
+        }
         return make_response(_clean(data), source=SOURCE, portfolio=name)
     except Exception as e:  # noqa: BLE001
         return _failed(e, portfolio)

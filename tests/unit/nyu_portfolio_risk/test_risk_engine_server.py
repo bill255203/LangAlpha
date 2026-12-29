@@ -21,6 +21,7 @@ TOOLS = {
     "get_fund_risk",
     "get_ledger",
     "check_limits",
+    "optimize_book",
 }
 
 
@@ -184,3 +185,56 @@ def test_get_performance_reads_the_rate_or_says_it_cannot(engine, monkeypatch):
     auto = server.get_performance("eq")
     assert auto["data"]["rf_source"] == "^IRX close 2026-12-24"
     assert auto["data"]["stats"]["sharpe"] > given["data"]["stats"]["sharpe"]
+
+
+def _three_names(server, last, single_block):
+    profile = server._profile_file("positions.json").parent
+    (profile / "positions.json").write_text(json.dumps({"portfolios": [{"name": "eq", "fund": "f", "positions": [
+        {"symbol": "AAA", "instrument_type": "equity", "quantity": 500, "theme": "tech"},
+        {"symbol": "BBB", "instrument_type": "equity", "quantity": 300, "theme": "energy"},
+        {"symbol": "CCC", "instrument_type": "equity", "quantity": 50, "theme": "tech"},
+    ]}]}))
+    nav = float(500 * last["AAA"] + 300 * last["BBB"] + 50 * last["CCC"])
+    (profile / "funds.json").write_text(json.dumps({"funds": [{"fund": "f", "books": [{"name": "eq", "pm": None, "nav": nav,
+        "limits": {"single_name": {"warn": single_block - 0.05, "block": single_block}, "sector_net": {"warn": 0.7, "block": 0.75}}}]}]}))
+    server._cache.clear()
+    return nav
+
+
+def test_optimize_book_keeps_the_limits_and_drafts_orders(engine, monkeypatch):
+    pytest.importorskip("riskfolio")
+    pytest.importorskip("pypfopt")
+    server, last, _, _ = engine
+    monkeypatch.setattr(server, "_market_caps", lambda syms, fb: ({s: 1e9 for s in syms}, "test caps"))
+    _three_names(server, last, 0.45)
+    reply = server.optimize_book("eq", rf=0.04)
+    assert "error" not in reply, reply
+    d = reply["data"]
+    assert d["universe"] == ["AAA", "BBB", "CCC"] and d["rf_source"] == "given"
+    assert d["caps"]["max_weight"] == pytest.approx(0.45) and d["caps"]["theme_cap"] == pytest.approx(0.75)
+    for m in ("black_litterman", "hrp", "min_cvar"):
+        r = d["methods"][m]
+        assert "error" not in r, (m, r)
+        assert sum(r["weights"].values()) == pytest.approx(1.0, abs=1e-4)
+        assert max(r["weights"].values()) <= 0.45 + 1e-4, m
+        assert r["weights"].get("AAA", 0) + r["weights"].get("CCC", 0) <= 0.75 + 1e-4, m
+        assert r["verdict"]["decision"] in ("ok", "warn", "block") and r["limits_after"]
+        for o in r["orders"]:
+            assert o["side"] in ("buy", "sell") and o["quantity"] > 0 and float(o["quantity"]).is_integer()
+    # Same inputs, same weights.
+    again = server.optimize_book("eq", rf=0.04)["data"]["methods"]
+    assert again["hrp"]["weights"] == d["methods"]["hrp"]["weights"]
+    assert again["min_cvar"]["weights"] == d["methods"]["min_cvar"]["weights"]
+    assert server.optimize_book("eq", methods=["magic"])["error"] == "invalid_argument"
+    assert server.optimize_book("total")["error"] == "not_found"
+
+
+def test_optimize_book_never_loosens_a_cap(engine, monkeypatch):
+    pytest.importorskip("riskfolio")
+    pytest.importorskip("pypfopt")
+    server, last, _, _ = engine
+    monkeypatch.setattr(server, "_market_caps", lambda syms, fb: ({s: 1e9 for s in syms}, "test caps"))
+    _three_names(server, last, 0.25)  # three names at 25% can't make 100%
+    d = server.optimize_book("eq", rf=0.04)["data"]
+    for m in ("black_litterman", "hrp", "min_cvar"):
+        assert "error" in d["methods"][m], (m, d["methods"][m])

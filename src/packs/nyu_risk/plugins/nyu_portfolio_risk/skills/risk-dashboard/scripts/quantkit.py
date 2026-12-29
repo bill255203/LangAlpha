@@ -212,11 +212,13 @@ def black_litterman(
     risk_aversion: float = 2.5,
     tau: float = 0.05,
     rf: float = 0.0,
+    loosen: bool = True,
 ) -> dict[str, Any]:
     """Black-Litterman posterior (market-implied prior from ``market_caps``,
     absolute views with Idzorek confidences), then max Sharpe under the bounds
     and theme caps. Ledoit-Wolf covariance. If the solver fails, retries once
-    with bounds and caps loosened by 5 points and says so in ``note``."""
+    with bounds and caps loosened by 5 points and says so in ``note``; with
+    ``loosen=False`` it raises instead, so the caps are never broken."""
     from pypfopt import EfficientFrontier, black_litterman as bl_mod, risk_models
     from pypfopt.black_litterman import BlackLittermanModel
 
@@ -247,21 +249,82 @@ def black_litterman(
     try:
         w = solve(bounds, theme_cap)
     except Exception as e:  # noqa: BLE001 - one retry, said aloud
+        if not loosen:
+            raise ValueError(
+                f"Black-Litterman found no portfolio within {bounds[1]:.0%} a name"
+                f" and {theme_cap:.0%} a theme ({type(e).__name__})"
+            ) from None
         w = solve((bounds[0], bounds[1] + 0.05), theme_cap + 0.05)
         note = f"retried with bounds and theme caps +5 points after {type(e).__name__}"
     return {"weights": w[w.abs() > 1e-6], "expected_returns": mu, "note": note}
 
 
-def hrp(rets: pd.DataFrame, linkage: str = "ward") -> pd.Series:
+def hrp(
+    rets: pd.DataFrame,
+    linkage: str = "ward",
+    *,
+    max_weight: float | None = None,
+    themes: dict[str, str] | None = None,
+    theme_cap: float | None = None,
+) -> pd.Series:
     """Hierarchical risk parity (riskfolio; pearson codependence, variance as
-    the risk measure). Ignores expected returns."""
+    the risk measure). Ignores expected returns. With ``max_weight`` or
+    ``theme_cap``, the weights are capped afterwards (``cap_weights``)."""
     import riskfolio as rp
 
     port = rp.HCPortfolio(returns=rets)
     w = port.optimization(
         model="HRP", codependence="pearson", rm="MV", linkage=linkage
     )["weights"]
+    if max_weight is not None or theme_cap is not None:
+        w = cap_weights(w, max_weight or 1.0, themes, theme_cap)
     return w[w.abs() > 1e-6]
+
+
+def cap_weights(
+    w: pd.Series,
+    max_weight: float,
+    themes: dict[str, str] | None = None,
+    theme_cap: float | None = None,
+    iters: int = 200,
+) -> pd.Series:
+    """Long-only weights summing to 1, capped at ``max_weight`` a name and
+    ``theme_cap`` a theme: what a cap cuts goes to the names still under
+    theirs, in proportion. Raises ``ValueError`` when the caps cannot hold
+    (too few names or themes to reach 100%)."""
+    w = w.clip(lower=0.0)
+    w = w / w.sum()
+    themes = {k: (themes or {}).get(k, "other") for k in w.index}
+    groups = pd.Series(themes)
+    if max_weight * len(w) < 1 - 1e-9:
+        raise ValueError(f"{len(w)} names can't reach 100% at {max_weight:.0%} each")
+    if theme_cap is not None:
+        room = sum(min(theme_cap, max_weight * (groups == g).sum()) for g in set(themes.values()))
+        if room < 1 - 1e-9:
+            raise ValueError(f"the themes can't reach 100% at {theme_cap:.0%} each")
+    for _ in range(iters):
+        name_cap = pd.Series(max_weight, index=w.index)
+        if theme_cap is not None:
+            tot = w.groupby(groups).sum()
+            for g, t in tot.items():
+                if t > theme_cap + 1e-12:
+                    scale = theme_cap / t
+                    idx = groups[groups == g].index
+                    name_cap[idx] = np.minimum(name_cap[idx], w[idx] * scale)
+        over = w > name_cap + 1e-12
+        if not over.any():
+            break
+        excess = (w[over] - name_cap[over]).sum()
+        w[over] = name_cap[over]
+        free = ~over & (w < name_cap - 1e-12)
+        if theme_cap is not None:
+            tot = w.groupby(groups).sum()
+            full = set(tot[tot >= theme_cap - 1e-12].index)
+            free &= ~groups.isin(full)
+        if not free.any() or w[free].sum() <= 0:
+            raise ValueError("the caps can't hold: nothing left to take the excess")
+        w[free] += excess * w[free] / w[free].sum()
+    return w
 
 
 def min_cvar(
