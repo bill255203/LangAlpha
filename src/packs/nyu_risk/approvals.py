@@ -13,7 +13,9 @@ Before asking, the server prices the book with and without the fill and
 judges it against the book's limits itself (``portfolio_view.check_trade``),
 whatever ``risk_decision`` the agent passed: a fill past a block limit, or
 one that can't be checked (no prices, pricing timed out), is refused unasked.
-The question shows the server's verdict.
+The question shows the server's verdict, and the person's answer acts on
+that same verdict: the tool runs again from the start when they answer, and
+the verdict is kept rather than priced a second time (``check_trade_once``).
 """
 
 from __future__ import annotations
@@ -167,7 +169,7 @@ async def server_check(
 
     async with get_db_connection() as conn:
         data = await portfolio_view.fetch_book(conn, user_id, portfolio)
-    return await portfolio_view.check_trade(data, row, theme)
+    return await portfolio_view.check_trade_once(data, row, theme, user_id=user_id)
 
 
 def make_tool(user_id: str | None) -> Any:

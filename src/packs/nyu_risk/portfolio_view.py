@@ -385,3 +385,38 @@ async def check_trade(data: BookData, trade: dict[str, Any], theme: str = "") ->
         "nav": m_after["nav"],
         "nav_source": m_after["nav_source"],
     }
+
+
+#: How long the verdict a person was shown stays the one their answer acts on.
+VERDICT_TTL_S = 2 * 60 * 60
+
+
+async def check_trade_once(
+    data: BookData, trade: dict[str, Any], theme: str = "", *, user_id: str = ""
+) -> dict[str, Any]:
+    """``check_trade``, kept for the same person, book, trade and day.
+
+    The approval tool runs twice: once to ask, and again from the start when
+    the person answers (the graph resumes a node by re-running it). Pricing
+    again then could refuse a fill the person just approved, or record a
+    verdict other than the one they read. So the verdict is kept by what it
+    was computed from; a changed position or trade, or a new day, computes
+    a new one. An ``unverified`` verdict is never kept: it asks no one. The
+    fill is still checked again when it is recorded (``ledger.record_fill``).
+    Without Redis nothing is kept and the answer prices again."""
+    from src.server.pack_api.cache import get_cache_client
+
+    asked = json.dumps(
+        {"user": user_id, "book": _request(data), "trade": trade, "theme": theme,
+         "nav": data.nav, "limits": [data.fund_limits, data.book_limits], "pnl": data.pnl},
+        sort_keys=True, default=str,
+    )
+    key = "nyu_risk:fill_check:" + hashlib.sha256(f"{date.today()}|{asked}".encode()).hexdigest()
+    cache = get_cache_client()
+    kept = await cache.get(key)
+    if kept is not None:
+        return kept
+    verdict = await check_trade(data, trade, theme)
+    if verdict["decision"] != "unverified":
+        await cache.set(key, verdict, VERDICT_TTL_S)
+    return verdict

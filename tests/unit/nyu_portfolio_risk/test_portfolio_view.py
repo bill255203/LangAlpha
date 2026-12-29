@@ -348,3 +348,32 @@ def test_the_program_reports_a_fill_that_does_not_parse():
     assert done.returncode == 0, done.stderr
     out = json.loads(done.stdout)
     assert out["after"] is None and out["problems"], out
+
+
+@pytest.mark.asyncio
+async def test_the_answer_acts_on_the_verdict_the_person_was_shown(valuation, monkeypatch):
+    """The tool re-runs when the person answers; the verdict they read is
+    kept, not priced again, until the book or the trade changes."""
+    answer, asked = valuation
+    cache = _Cache()
+    monkeypatch.setattr("src.server.pack_api.cache.get_cache_client", lambda: cache)
+    data = _data([_position("AAA", 50_000), _position("BBB", 50_000)])
+    answer["value"] = {"figures": _priced({"AAA": 50_000, "BBB": 50_000}),
+                       "after": _priced({"AAA": 50_000, "BBB": 60_000})}
+    trade = {"symbol": "BBB", "instrument_type": "equity", "quantity": 10_000, "price": 1.0}
+    first = await portfolio_view.check_trade_once(data, trade, user_id="u1")
+    # Prices move before the person answers: the kept verdict stands.
+    answer["value"] = {"figures": _priced({"AAA": 50_000, "BBB": 50_000}),
+                       "after": _priced({"AAA": 50_000, "BBB": 150_000})}
+    again = await portfolio_view.check_trade_once(data, trade, user_id="u1")
+    assert first == again and first["decision"] == "ok" and len(asked) == 1
+    # Another trade, book or person is checked afresh.
+    assert (await portfolio_view.check_trade_once(data, {**trade, "quantity": 9_000}, user_id="u1"))["decision"] == "block"
+    assert (await portfolio_view.check_trade_once(data, trade, user_id="u2"))["decision"] == "block"
+    assert len(asked) == 3
+    # A check that couldn't be made is never kept.
+    answer["value"] = None
+    other = _data([_position("AAA", 1)])
+    assert (await portfolio_view.check_trade_once(other, trade))["decision"] == "unverified"
+    answer["value"] = {"figures": _priced({"AAA": 1}), "after": _priced({"AAA": 1, "BBB": 10_000})}
+    assert (await portfolio_view.check_trade_once(other, trade))["decision"] != "unverified"
