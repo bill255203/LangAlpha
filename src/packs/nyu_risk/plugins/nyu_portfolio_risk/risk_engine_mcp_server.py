@@ -822,10 +822,20 @@ def _after_trades(
             [p for ps in state["books"].values() for p in ps] + after_positions
         )
     after = refresh.compute_portfolio(name + "+trades", after_positions, md)
-    _, after_rows = _limit_rows(after, nav, pnl, limits)
+    measured_after, after_rows = _limit_rows(after, nav, pnl, limits)
+    # The names and themes the trades touch, not only the book's largest.
+    traded = lim.traded_rows(
+        lim.measure(before, nav, pnl),
+        measured_after,
+        limits,
+        {(r.get("underlying") or r["symbol"]).upper() for r in rows},
+        {theme} if theme else set(),
+    )
     gross_before = before["summary"].get("gross_exposure") or 0.0
     gross_after = after["summary"].get("gross_exposure") or 0.0
-    return after_rows, lim.pre_trade(now, after_rows, adds_risk=gross_after > gross_before + 1e-6)
+    return after_rows, lim.pre_trade(
+        now, after_rows, adds_risk=gross_after > gross_before + 1e-6, traded=traded
+    )
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -865,7 +875,9 @@ def check_limits(
         stop_vol_mult, vol_window, max_weight) for quantkit.trade_plan. rows: limit,
         what, value, warn, block, status (ok/warn/block/unknown), on.
         decision: block (refuse: a limit past block got worse, or no new risk
-        past the drawdown block), warn, or ok. Provisional figures.
+        past the drawdown block), warn, or ok. Single-name and theme limits
+        are judged on the traded name (stock with its options) and its
+        themes too, not only the book's largest. Provisional figures.
         On error: {error, detail, portfolio}.
     """
     try:

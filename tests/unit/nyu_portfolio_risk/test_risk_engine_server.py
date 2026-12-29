@@ -157,6 +157,28 @@ def test_check_limits_reads_the_funds_limits_and_judges_a_trade(engine):
     assert server.check_limits("total")["error"] == "not_found"
 
 
+def test_check_limits_judges_the_traded_name_not_only_the_largest(engine, tmp_path):
+    """AAA is already past its single-name block; buying BBB past that block
+    too must still be refused (the book's own row shows only AAA)."""
+    server, last, nav, _ = engine
+    wide = {k: {"warn": 50.0, "block": 60.0} for k in ("var_99_1d", "stress_loss", "gross", "net", "drawdown")}
+    funds = {"funds": [{"fund": "f", "limits": wide, "books": [{"name": "eq", "pm": None, "nav": nav, "limits": {
+        "single_name": {"warn": 0.2, "block": 0.3}, "sector_net": {"warn": 5.0, "block": 6.0}}}]}]}
+    (tmp_path / ".agents/user/profile/funds.json").write_text(json.dumps(funds))
+    server._cache.clear()
+    aaa = 500 * last["AAA"] / nav
+    bbb = 300 * last["BBB"] / nav
+    assert aaa > 0.3 and bbb < aaa, (aaa, bbb)
+    # Enough BBB to pass 30% of NAV but stay below AAA.
+    qty = int(((0.3 + aaa) / 2 - bbb) * nav / last["BBB"]) + 1
+    if bbb >= 0.3:
+        qty = int((aaa - bbb) * nav / last["BBB"] / 2) + 1
+    v = server.check_limits("eq", symbol="BBB", quantity=qty, price=float(last["BBB"]))["data"]["verdict"]
+    assert v["decision"] == "block" and any("(BBB)" in r for r in v["reasons"]), v
+    # Selling BBB is fine, even though AAA stays past block.
+    assert server.check_limits("eq", symbol="BBB", quantity=-50)["data"]["verdict"]["decision"] == "ok"
+
+
 def test_get_performance_reads_the_rate_or_says_it_cannot(engine, monkeypatch):
     pytest.importorskip("quantstats")
     import numpy as np

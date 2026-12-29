@@ -161,11 +161,17 @@ def measure(
     nav_source = "funds.json"
     if not nav:
         nav, nav_source = gross, "assumed: gross exposure (set the book's nav in funds.json)"
-    out: dict[str, Any] = {"nav": nav, "nav_source": nav_source, "values": {}, "detail": {}}
+    out: dict[str, Any] = {
+        "nav": nav, "nav_source": nav_source, "values": {}, "detail": {},
+        "by_name": {}, "by_theme": {}, "themes_of": {},
+    }
     if not nav:
         return out
     by_name: dict[str, float] = {}
+    themes_of: dict[str, set[str]] = {}
     for h in figures.get("holdings", []):
+        if h.get("theme"):
+            themes_of.setdefault(_name(h), set()).add(h["theme"])
         if h.get("exposure") is None or h.get("instrument_type") not in ("equity", "option"):
             continue
         by_name[_name(h)] = by_name.get(_name(h), 0.0) + h["exposure"]
@@ -183,7 +189,43 @@ def measure(
     v["stress_loss"] = max(0.0, -worst) / nav if worst is not None else None
     v["drawdown"] = drawdown(pnl_rows, nav)
     out["detail"] = {"single_name": top_name, "sector_net": top_theme}
+    # Every name and theme, not only the largest: a trade is judged on the
+    # ones it touches too (``traded_rows``).
+    out["by_name"] = {k: abs(x) / nav for k, x in by_name.items()}
+    out["by_theme"] = {k: abs(x) / nav for k, x in themes.items()}
+    out["themes_of"] = {k: sorted(v) for k, v in themes_of.items()}
     return out
+
+
+def traded_rows(
+    before: dict[str, Any],
+    after: dict[str, Any],
+    limits: dict[str, dict[str, float]],
+    names: set[str],
+    themes: set[str] = frozenset(),
+) -> list[dict[str, Any]]:
+    """The single-name rows of the names a trade touches (a stock with its
+    options) and the theme rows of their themes, before and after it, from
+    two ``measure`` answers. The book's rows show only its largest name and
+    theme; a trade that pushes a smaller one past a limit must not hide
+    behind a larger one already there. Untagged lines have no theme."""
+    names = {n.upper() for n in names if n}
+    themes = set(themes) | {t for n in names for t in after.get("themes_of", {}).get(n, [])}
+    rows = []
+    for limit, keys, key in (
+        ("single_name", sorted(names), "by_name"),
+        ("sector_net", sorted(themes - {"", "(none)"}), "by_theme"),
+    ):
+        lv = limits[limit]
+        for k in keys:
+            value = after.get(key, {}).get(k, 0.0)
+            status = "block" if value >= lv["block"] - _EPS else "warn" if value >= lv["warn"] - _EPS else "ok"
+            rows.append({
+                "limit": limit, "what": DESCRIPTIONS[limit], "value": value,
+                "before": before.get(key, {}).get(k, 0.0), "warn": lv["warn"],
+                "block": lv["block"], "status": status, "on": k,
+            })
+    return rows
 
 
 def check(measured: dict[str, Any], limits: dict[str, dict[str, float]]) -> list[dict[str, Any]]:
@@ -211,9 +253,14 @@ def check(measured: dict[str, Any], limits: dict[str, dict[str, float]]) -> list
 
 
 def pre_trade(
-    before: list[dict[str, Any]], after: list[dict[str, Any]], *, adds_risk: bool
+    before: list[dict[str, Any]],
+    after: list[dict[str, Any]],
+    *,
+    adds_risk: bool,
+    traded: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Whether a trade may go through, from the limit rows before and after it.
+    """Whether a trade may go through, from the limit rows before and after it
+    and the rows of the names and themes it touches (``traded_rows``).
 
     ``decision`` is ``block`` when a limit past its block level got worse (or
     the drawdown is past block and the trade adds gross exposure), ``warn``
@@ -246,6 +293,14 @@ def pre_trade(
         if r["status"] == "block":
             reasons.append(f"{line} past block {r['block']:.1%}")
         elif r["status"] == "warn":
+            warnings.append(f"{line} past warn {r['warn']:.1%}")
+    for r in traded or []:
+        if r["value"] <= r["before"] + _EPS:
+            continue
+        line = f"{r['limit']} {r['value']:.1%} of NAV ({r['on']})"
+        if r["status"] == "block" and line + f" past block {r['block']:.1%}" not in reasons:
+            reasons.append(f"{line} past block {r['block']:.1%}")
+        elif r["status"] == "warn" and line + f" past warn {r['warn']:.1%}" not in warnings:
             warnings.append(f"{line} past warn {r['warn']:.1%}")
     decision = "block" if reasons else "warn" if warnings else "ok"
     return {"decision": decision, "reasons": reasons, "warnings": warnings}

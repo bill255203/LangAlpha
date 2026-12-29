@@ -113,3 +113,34 @@ def test_no_recorded_pnl_means_the_drawdown_warns(lim):
     assert lim.pre_trade(rows, rows, adds_risk=False)["decision"] == "ok", "cutting risk needs no P&L history"
     rows = lim.check(lim.measure(small, 1_000_000, [100, 200]), limits)
     assert lim.pre_trade(rows, rows, adds_risk=True)["decision"] == "ok"
+
+
+def test_a_trade_is_judged_on_the_name_and_theme_it_touches(lim):
+    """A book already past block in one name must still refuse a trade that
+    pushes another name (or its theme) past its limit."""
+    limits = lim.effective({"sector_net": {"warn": 0.2, "block": 0.25}})
+
+    def figs(bbb):
+        f = _figures(aaa=120_000, bbb=bbb)
+        for h in f["holdings"]:
+            h["theme"] = {"AAA": "tech", "BBB": "energy"}.get(lim._name(h), "")
+        f["by_theme"] = {"tech": 170_000, "energy": bbb, "(none)": 900_000}
+        return f
+
+    before_m = lim.measure(figs(20_000), 1_000_000)
+    after_m = lim.measure(figs(110_000), 1_000_000)
+    before, after = lim.check(before_m, limits), lim.check(after_m, limits)
+    # The book's own rows see only AAA (12%), unchanged: they let it through.
+    assert lim.pre_trade(before, after, adds_risk=True)["decision"] != "block"
+    traded = lim.traded_rows(before_m, after_m, limits, {"bbb"})
+    assert [(r["limit"], r["on"]) for r in traded] == [("single_name", "BBB"), ("sector_net", "energy")]
+    v = lim.pre_trade(before, after, adds_risk=True, traded=traded)
+    assert v["decision"] == "block" and any("(BBB)" in r for r in v["reasons"]), v
+    # Cutting it back is allowed, past block or not.
+    back = lim.traded_rows(after_m, before_m, limits, {"BBB"})
+    assert lim.pre_trade(after, before, adds_risk=False, traded=back)["decision"] == "ok"
+    # Pushing the largest name further names it once, not twice.
+    big = lim.measure(figs(20_000) | {"holdings": [dict(h, exposure=h["exposure"] * 2 if lim._name(h) == "AAA" else h["exposure"]) for h in figs(20_000)["holdings"]]}, 1_000_000)
+    rows = lim.check(big, limits)
+    v = lim.pre_trade(before, rows, adds_risk=True, traded=lim.traded_rows(before_m, big, limits, {"AAA"}))
+    assert len([r for r in v["reasons"] if "single_name" in r]) == 1, v
