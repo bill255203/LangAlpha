@@ -32,6 +32,7 @@ const shell: ShellPart = {
       paths: ['/dashboard'],
       load: withCopy(() => import('../../../pages/Dashboard/Dashboard'), [
         'automation', 'chatView', 'computers', 'customDashboard', 'dashboard', 'filePanel', 'marketView', 'models', 'org', 'settings', 'welcome', 'workspaces',
+        ...__PACK_COPY_DASHBOARD__,
       ]),
       warm: 'start',
     },

@@ -1101,7 +1101,11 @@ def fetch_market_data(
     params: dict[str, Any] = PARAMS,
     scenarios: list[dict[str, Any]] = SCENARIOS,
     today: date | None = None,
+    *,
+    factors: bool = True,
 ) -> MarketData:
+    """Everything ``compute_portfolio`` reads. ``factors=False`` skips the
+    Fama-French download, for a reader that shows no factor exposure."""
     today = today or date.today()
     symbols = {params["benchmark"], params["rates_series"], params["risk_free_series"]}
     for p in positions:
@@ -1137,7 +1141,7 @@ def fetch_market_data(
         windows=windows,
         options=fetch_option_quotes(positions),
         risk_free=risk_free,
-        factors=fetch_french_factors(start),
+        factors=fetch_french_factors(start) if factors else None,
     )
 
 

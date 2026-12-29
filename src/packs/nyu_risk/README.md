@@ -13,8 +13,9 @@ Portfolio risk for PMs and risk managers, as one pack:
 - `skills/risk-dashboard/scripts/ledger.py`: positions, average cost, realised and unrealised P&L from the recorded fills, reconciled against `positions.json`; `record_fill` writes a simulated fill to both files only after the limits allow it;
 - `skills/risk-dashboard/scripts/limits.py`: the risk limits (shares of NAV, warn and block; the defaults are provisional) and trade sizing, and whether a trade may go through (`check_limits` in the engine). Without a book's `nav`, gross exposure stands in for it;
 - `skills/import-portfolio/scripts/simulate.py`, a simulated four-PM fund whose trades end at today's positions and whose daily P&L is what they made at real closes.
+- the dashboard's portfolio widget (`web/src/packs/nyu_risk/`) and the two read-only routes it asks, `GET /api/v1/nyu-risk/portfolios` and `/{name}` (`routes.py`, `portfolio_view.py`), described below.
 
-No routes; the quant packages are in the base sandbox image (`DEFAULT_DEPENDENCIES`, `Dockerfile.sandbox`). Positions, trades and P&L get in through the `import-portfolio` skill (any file the user attaches, the examples or the simulated fund).
+The quant packages are in the base sandbox image (`DEFAULT_DEPENDENCIES`, `Dockerfile.sandbox`). Positions, trades and P&L get in through the `import-portfolio` skill (any file the user attaches, the examples or the simulated fund).
 
 ## What you can ask
 
@@ -33,6 +34,14 @@ No routes; the quant packages are in the base sandbox image (`DEFAULT_DEPENDENCI
 
 The dashboard shows risk only (exposure, concentration, correlation, VaR/ES, Greeks, stress, data gaps); return analysis is asked for through `performance-attribution`.
 
+## The dashboard widget
+
+"Fund portfolio" shows one portfolio, picked from a menu of the ones the person's role lets them see: net market value, unrealised P&L, the risk limits and the holdings. It changes nothing. In a build with this pack it takes the built-in holdings card's place in the default layout, with the watchlist in a card of its own under it; the built-in card is still in the gallery and the other presets. A person who has saved a layout keeps it until they choose Edit layout, then Reset, or add the widget from the gallery.
+
+- **Who sees what** is `funds.fetch_scope`, as in the profile files. Management gets each fund's netted total, with unrealised P&L as one sum; any other name answers 404.
+- **What is missing is said, never shown as 0.** A holding with no price is listed as such and left out of the total, which says so. Unrealised P&L needs recorded trades that add up to the holding. Without a NAV (`nav` in `funds.json`) the status is "can't confirm", with a rough estimate on gross exposure. "Within limits" needs every limit measured on every holding.
+- **Prices** come from `refresh.py`, run by `valuation.py` in a process of its own (10 to 20 seconds) and kept in Redis for 15 minutes. They are daily closes; the card shows their date.
+
 ## Turning it on
 
 The committed `config.yaml` stays the upstream default (finance alone), so a deployment turns this pack on with its `APP_ENV` overlay, which replaces the list:
@@ -44,7 +53,7 @@ packs:
   - nyu_risk
 ```
 
-and `APP_ENV=<name>` in `.env`. It needs finance: its skills read finance's market data tools and `dashboard-page`. Create its tables with `python -m src.packs.migrate upgrade` (`make migrate`; the Docker entrypoint runs it). A computer made before the image gained the quant packages keeps its old image until it is recreated.
+and `APP_ENV=<name>` in `.env`. The web app picks its packs when it is built or its dev server starts: `VITE_PACKS=finance,nyu_risk`. It needs finance: its skills read finance's market data tools and `dashboard-page`. Create its tables with `python -m src.packs.migrate upgrade` (`make migrate`; the Docker entrypoint runs it). A computer made before the image gained the quant packages keeps its old image until it is recreated.
 
 ## Without an API key
 

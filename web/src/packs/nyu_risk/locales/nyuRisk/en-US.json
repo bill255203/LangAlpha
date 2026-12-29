@@ -1,0 +1,77 @@
+{
+  "portfolio": {
+    "title": "Fund portfolio",
+    "description": "A portfolio you may see: its holdings, market value, unrealised P&L and risk limits.",
+    "choose": "Choose a portfolio",
+    "personal": "Personal",
+    "fundTotal": "{{fund}}: fund total",
+    "notRunning": "This server doesn't run the portfolio risk pack.",
+    "none": "You have no portfolio yet, or your role lets you see none. A fund's admin can add you.",
+    "listFailed": "Couldn't load your portfolios.",
+    "detailFailed": "Couldn't load this portfolio.",
+    "retry": "Try again",
+    "pricing": "Fetching market prices. The first time takes 10 to 20 seconds.",
+    "empty": "This portfolio holds nothing.",
+    "marketValue": "Net market value",
+    "asOf": "Prices of {{date}}",
+    "noPrices": "No prices available",
+    "unpriced_one": "{{count}} holding has no price and is not counted.",
+    "unpriced_other": "{{count}} holdings have no price and are not counted.",
+    "unrealized": "Unrealised P&L",
+    "noTrades": "Unknown: no trades recorded, so no cost",
+    "pnlUnknown": "Can't be worked out",
+    "pnlPartial_one": "{{count}} holding has no usable cost or price and is not counted.",
+    "pnlPartial_other": "{{count}} holdings have no usable cost or price and are not counted.",
+    "colHolding": "Holding",
+    "colValue": "Value",
+    "colPnl": "Unrealised",
+    "futureExposure": "exposure, not in total",
+    "noPrice": "No price",
+    "showAll": "Show all {{count}}",
+    "showFewer": "Show fewer",
+    "expired": "Expired, not counted: {{names}}"
+  },
+  "missing": {
+    "no_price": "No price",
+    "no_cost": "No trade recorded, so no cost",
+    "trades_differ": "The recorded trades don't add up to this holding",
+    "not_comparable": "Priced in another currency or by a stand-in, so not comparable with its cost",
+    "cash": "Cash"
+  },
+  "limits": {
+    "title": "Risk limits",
+    "colLimit": "Limit",
+    "colNow": "Now",
+    "colEstimate": "Estimate",
+    "colMax": "Max",
+    "colState": "Status",
+    "status": {
+      "ok": "Within limits",
+      "warn": "Near a limit",
+      "block": "Over limit",
+      "incomplete": "Not fully checked",
+      "no_nav": "Can't confirm",
+      "no_prices": "Can't confirm"
+    },
+    "says": {
+      "ok": "Every limit was checked and none is exceeded.",
+      "warn": "Past the warning level: {{near}}. None exceeded among those checked.",
+      "block": "Exceeded: {{over}}. Past the warning level: {{near}}.",
+      "incomplete": "Nothing exceeded among what could be checked, but part of it couldn't be.",
+      "no_nav": "NAV is not set, so whether a limit is exceeded can't be confirmed.",
+      "no_prices": "No prices available, so no limit could be checked."
+    },
+    "estimated": "Roughly, with gross exposure in place of NAV: {{over}} exceeded, {{near}} past the warning level.",
+    "leftOut": "Not fully in the risk figures: {{names}}",
+    "row": { "unconfirmed": "Unconfirmed", "ok": "OK", "warn": "Warning", "block": "Over", "unknown": "Unknown" },
+    "name": {
+      "var_99_1d": "1-day 99% VaR",
+      "single_name": "Single name",
+      "sector_net": "Theme net",
+      "gross": "Gross exposure",
+      "net": "Net exposure",
+      "stress_loss": "Worst stress loss",
+      "drawdown": "Drawdown"
+    }
+  }
+}

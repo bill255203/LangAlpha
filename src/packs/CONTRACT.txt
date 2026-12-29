@@ -1197,6 +1197,8 @@ web.slot.commandReports.fields: required method
 web.slot.commentAnchors: CommentAnchorsPart from slots/commentAnchors.ts
 web.slot.commentAnchors.anchors: optional field
 web.slot.commentAnchors.targets: optional field
+web.slot.dashboardWidgets: DashboardWidgetsPart from slots/dashboardWidgets.ts
+web.slot.dashboardWidgets.widgets: required field
 web.slot.desktopSettings: DesktopSettingsPart from slots/desktopSettings.ts
 web.slot.desktopSettings.defaults: optional field
 web.slot.desktopSettings.sections: optional field

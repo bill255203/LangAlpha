@@ -203,7 +203,7 @@ describe('the import scan', () => {
       "const m = import('@/hooks/useOrders');",
       'const m = import(`@/packs/finance/slots/${slot}`);',
       'const m = import(`../pages/${page}/index.tsx`);',
-      "const all = import.meta.glob('/src/packs/*/locales/*/en-US.json');",
+      "const all = import.meta.glob('/src/packs/fin*/locales/*/en-US.json');",
       "const all = import.meta.glob<{ default: unknown }>(['./nothing/*.ts', '../packs/finance/**/*.ts']);",
     ];
     for (const form of forms) expect(crossings(form, at), form).toHaveLength(1);

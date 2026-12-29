@@ -1,0 +1,75 @@
+{
+  "portfolio": {
+    "title": "基金投资组合",
+    "description": "查看你有权限看的投资组合：持仓、市值、未实现盈亏和风险上限。",
+    "choose": "选择投资组合",
+    "personal": "个人",
+    "fundTotal": "{{fund}}：基金总额",
+    "notRunning": "这台服务器没有启用投资组合风险功能。",
+    "none": "你还没有投资组合，或你的角色没有可以看的组合。基金管理员可以把你加进来。",
+    "listFailed": "无法读取你的投资组合。",
+    "detailFailed": "无法读取这个投资组合。",
+    "retry": "重试",
+    "pricing": "正在获取市价，第一次需要 10 到 20 秒。",
+    "empty": "这个投资组合没有持仓。",
+    "marketValue": "净市值",
+    "asOf": "{{date}} 的价格",
+    "noPrices": "拿不到市价",
+    "unpriced_other": "{{count}} 个持仓没有价格，未计入。",
+    "unrealized": "未实现盈亏",
+    "noTrades": "未知：没有交易记录，所以没有成本",
+    "pnlUnknown": "无法计算",
+    "pnlPartial_other": "{{count}} 个持仓缺少可用的成本或价格，未计入。",
+    "colHolding": "持仓",
+    "colValue": "市值",
+    "colPnl": "未实现盈亏",
+    "futureExposure": "敞口，不计入市值",
+    "noPrice": "没有价格",
+    "showAll": "显示全部 {{count}} 个",
+    "showFewer": "收起",
+    "expired": "已到期，未计入：{{names}}"
+  },
+  "missing": {
+    "no_price": "没有价格",
+    "no_cost": "没有交易记录，所以没有成本",
+    "trades_differ": "交易记录加总与持仓数量不一致",
+    "not_comparable": "以其他货币或替代标的计价，无法与成本比较",
+    "cash": "现金"
+  },
+  "limits": {
+    "title": "风险上限",
+    "colLimit": "项目",
+    "colNow": "目前",
+    "colEstimate": "粗估",
+    "colMax": "上限",
+    "colState": "状态",
+    "status": {
+      "ok": "未超过",
+      "warn": "接近上限",
+      "block": "超过上限",
+      "incomplete": "未完整检查",
+      "no_nav": "无法确认",
+      "no_prices": "无法确认"
+    },
+    "says": {
+      "ok": "每一项上限都检查过，没有超过。",
+      "warn": "{{near}} 项超过警戒线，检查过的项目没有超过上限。",
+      "block": "{{over}} 项超过上限，{{near}} 项超过警戒线。",
+      "incomplete": "能检查的部分没有超过上限，但有一部分无法检查。",
+      "no_nav": "尚未填写净值（NAV），无法确认是否超过上限。",
+      "no_prices": "拿不到市价，任何上限都无法检查。"
+    },
+    "estimated": "先用总敞口代替净值粗估：{{over}} 项超过上限，{{near}} 项超过警戒线。",
+    "leftOut": "没有完整计入风险数字：{{names}}",
+    "row": { "unconfirmed": "未确认", "ok": "正常", "warn": "警戒", "block": "超过", "unknown": "未知" },
+    "name": {
+      "var_99_1d": "单日 99% VaR",
+      "single_name": "单一标的",
+      "sector_net": "单一主题净额",
+      "gross": "总敞口",
+      "net": "净敞口",
+      "stress_loss": "最差压力测试亏损",
+      "drawdown": "回撤"
+    }
+  }
+}

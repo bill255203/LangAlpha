@@ -33,5 +33,7 @@ import './definitions/tv/CompanyFinancialsWidget';
 import './definitions/tv/StockScreenerWidget';
 import './definitions/tv/CryptoScreenerWidget';
 import './definitions/tv/TopStoriesWidget';
+// The selected packs' widgets.
+import './definitions/packWidgets.register';
 
 export { listWidgets, listWidgetsByCategory, getWidget } from './framework/WidgetRegistry';

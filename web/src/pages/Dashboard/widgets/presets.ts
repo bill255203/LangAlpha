@@ -2,6 +2,7 @@ import { newWidgetId } from './framework/ids';
 import type { DashboardPrefs, RGLItem, WidgetInstance } from './types';
 import { DASHBOARD_PREFS_VERSION } from './types';
 import { DEFAULT_BLUE_CHIPS } from './framework/defaults';
+import { HOLDINGS_REPLACEMENT } from './packWidgets';
 
 export type PresetId =
   | 'morning-brief'
@@ -52,13 +53,22 @@ export function morningBriefPreset(): Pick<DashboardPrefs, 'widgets' | 'layouts'
   const news = { id: newId('nw'), type: 'news.feed', config: { source: 'market' } };
   const earnings = { id: newId('er'), type: 'calendar.earnings', config: {} };
 
-  const widgets = [markets, brief, holdings, news, earnings];
+  const watchlist = { id: newId('wl'), type: 'watchlist.list', config: {} };
+
+  // A pack's portfolios stand in for the user's own holdings, and the
+  // watchlist that shared their card gets one under it.
+  const rail = HOLDINGS_REPLACEMENT
+    ? [{ id: newId('pf'), type: HOLDINGS_REPLACEMENT.type, config: {} }, watchlist]
+    : [holdings];
+  const widgets = [markets, brief, ...rail, news, earnings];
+  const railRows = HOLDINGS_REPLACEMENT ? [HOLDINGS_REPLACEMENT.defaultSize.h, 14] : [16];
+  const top = 7;
   const layouts: RGLItem[] = [
     { i: markets.id, x: 0, y: 0, w: 12, h: 7 },
     { i: brief.id, x: 0, y: 7, w: 8, h: 10 },
-    { i: holdings.id, x: 8, y: 7, w: 4, h: 16 },
+    ...rail.map((w, n) => ({ i: w.id, x: 8, y: top + railRows.slice(0, n).reduce((a, b) => a + b, 0), w: 4, h: railRows[n] })),
     { i: news.id, x: 0, y: 17, w: 8, h: 18 },
-    { i: earnings.id, x: 8, y: 23, w: 4, h: 14 },
+    { i: earnings.id, x: 8, y: top + railRows.reduce((a, b) => a + b, 0), w: 4, h: 14 },
   ];
   return makePrefs(widgets, layouts);
 }

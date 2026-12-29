@@ -40,7 +40,7 @@ const SLOTS = [
   'shell', 'settingsMeta', 'settings', 'plugins', 'brokerages', 'onboarding', 'introScenes', 'welcomeOffer', 'chat', 'chatPanels', 'chatTools', 'chatProgress',
   'filePanel', 'chatView', 'chatStream', 'commentAnchors', 'commandReports', 'chatStatus', 'wakeups', 'paletteKinds', 'palette',
   'menubar', 'desktopSettings', 'automationTriggers', 'automationForms', 'automations', 'automationCards', 'introMarks',
-  'bridgeProtocol', 'bridge', 'refusals',
+  'bridgeProtocol', 'bridge', 'refusals', 'dashboardWidgets',
 ] as const;
 
 afterEach(() => {
@@ -107,8 +107,9 @@ describe('the selected packs', () => {
         import('@/lib/threadLifecycle/feedClient'),
         import('@/api/refusals/words'),
         import('@/components/jobProgress/progressKinds'),
+        import('@/pages/Dashboard/widgets/packWidgets'),
       ]),
-    ).resolves.toHaveLength(53);
+    ).resolves.toHaveLength(54);
   }, 30_000);
 
   it('register a scene for every intro step', async () => {
