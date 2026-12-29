@@ -388,7 +388,22 @@ def test_sectors_come_from_the_tools_then_yfinance(rf, monkeypatch):
     assert ("yf", "AAA") not in calls
 
 
-def test_a_contract_in_two_books_keeps_a_real_theme(rf):
-    assert rf._same_theme("Tech", " tech") == "Tech"
-    assert rf._same_theme("", "Energy") == "Energy"
-    assert rf._same_theme("Tech", "Energy") == "", "never a made-up industry called 'multiple'"
+@pytest.mark.parametrize(
+    ("themes", "merged"),
+    [
+        (["Tech", " tech"], "Tech"),
+        (["Tech", "tech", " TECH "], "Tech"),
+        (["", "Energy"], "Energy"),
+        (["", ""], ""),
+        # Never a made-up industry called "multiple", in whatever order.
+        (["Tech", "Energy"], ""),
+        (["Tech", "Energy", "Tech"], ""),
+        (["Tech", "Tech", "Energy"], ""),
+        (["Tech", "Energy", "Health"], ""),
+        (["Tech", "Energy", ""], ""),
+    ],
+)
+def test_a_contract_across_books_keeps_only_an_agreed_theme(rf, themes, merged):
+    books = [rf.Position(f"b{i}", "AAA", "equity", 10, theme=t) for i, t in enumerate(themes)]
+    (p,) = rf._distinct(books)
+    assert (p.theme, p.quantity) == (merged, 10 * len(themes))

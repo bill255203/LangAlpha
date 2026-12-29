@@ -108,14 +108,23 @@ def _position(name: str, row: dict[str, Any]) -> Any:
     )
 
 
+#: A merged theme the books disagree on, until the merge ends (then empty).
+#: It has to outlast the next book, or the answer depends on their order.
+_CONFLICT = "\x00"
+
 
 def _same_theme(a: str, b: str) -> str:
     """One contract held in two books: their theme if they agree (in any case
-    or spacing) or only one has one; none if they differ, so the sector is
-    looked up rather than a made-up theme "multiple" counted as an industry."""
-    if not a.strip() or not b.strip():
-        return a.strip() or b.strip()
-    return a if " ".join(a.split()).casefold() == " ".join(b.split()).casefold() else ""
+    or spacing) or only one has one; ``_CONFLICT`` if they differ, which the
+    merge turns into none, so the sector is looked up rather than a made-up
+    theme "multiple" counted as an industry."""
+    if _CONFLICT in (a, b):
+        return _CONFLICT
+    a, b = a.strip(), b.strip()
+    if not a or not b:
+        return a or b
+    return a if " ".join(a.split()).casefold() == " ".join(b.split()).casefold() else _CONFLICT
+
 
 class PositionsFile(BookFile):
     readme = _README
@@ -133,7 +142,8 @@ class PositionsFile(BookFile):
 
     async def fetch_aggregate(self, conn: Any, book: funds.Book) -> list[Any]:
         """Every book of the fund netted by instrument; a tag the books
-        disagree on reads "multiple" (a theme they disagree on is left empty, see ``_same_theme``)."""
+        disagree on reads "multiple", except a theme, which is left empty
+        (``_same_theme``)."""
         names = dict(book.nets)
         merged: dict[str, Any] = {}
         for row in await funds.rows(conn, _SELECT, list(names)):
@@ -149,7 +159,11 @@ class PositionsFile(BookFile):
                 theme=_same_theme(q.theme, p.theme),
                 notes="",
             )
-        return [p for p in merged.values() if abs(p.quantity) > 1e-9]
+        return [
+            dataclasses.replace(p, theme="") if p.theme == _CONFLICT else p
+            for p in merged.values()
+            if abs(p.quantity) > 1e-9
+        ]
 
     def render_items(
         self, scope: funds.Scope, items: dict[str, list[Any]]

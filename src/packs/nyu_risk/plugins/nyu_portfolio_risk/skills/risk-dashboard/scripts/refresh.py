@@ -1280,13 +1280,22 @@ def run(
     }
 
 
+#: A merged theme the books disagree on, until the merge ends (then empty).
+#: It has to outlast the next book, or the answer depends on their order.
+_CONFLICT = "\x00"
+
+
 def _same_theme(a: str, b: str) -> str:
     """One contract held in two books: their theme if they agree (in any case
-    or spacing) or only one has one; none if they differ, so the sector is
-    looked up rather than a made-up theme "multiple" counted as an industry."""
-    if not a.strip() or not b.strip():
-        return a.strip() or b.strip()
-    return a if " ".join(a.split()).casefold() == " ".join(b.split()).casefold() else ""
+    or spacing) or only one has one; ``_CONFLICT`` if they differ, which the
+    merge turns into none, so the sector is looked up rather than a made-up
+    theme "multiple" counted as an industry."""
+    if _CONFLICT in (a, b):
+        return _CONFLICT
+    a, b = a.strip(), b.strip()
+    if not a or not b:
+        return a or b
+    return a if " ".join(a.split()).casefold() == " ".join(b.split()).casefold() else _CONFLICT
 
 
 def _distinct(positions: list[Position]) -> list[Position]:
@@ -1306,7 +1315,11 @@ def _distinct(positions: list[Position]) -> list[Position]:
             )
         else:
             merged[p.key] = Position(**{**p.__dict__, "portfolio": "total"})
-    return [p for p in merged.values() if p.quantity != 0]
+    return [
+        Position(**{**p.__dict__, "theme": ""}) if p.theme == _CONFLICT else p
+        for p in merged.values()
+        if p.quantity != 0
+    ]
 
 
 def main(argv: list[str] | None = None) -> None:

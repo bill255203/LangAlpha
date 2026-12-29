@@ -95,6 +95,36 @@ async def test_new_books_and_fund_moves():
     assert "can't move" in err.value.hint
 
 
+@pytest.mark.parametrize(
+    ("themes", "merged"),
+    [
+        (["Tech", "tech", " TECH "], "Tech"),
+        (["", "Tech", ""], "Tech"),
+        (["Tech", "Energy", "Tech"], ""),
+        (["Tech", "Tech", "Energy"], ""),
+        (["Tech", "Energy", "Health"], ""),
+    ],
+)
+async def test_a_netted_theme_does_not_depend_on_book_order(monkeypatch, themes, merged):
+    from src.packs.nyu_risk import funds
+
+    fund = funds.Fund("f1", "fund", "Fund", False, "management")
+    nets = tuple((f"b{i}", f"book{i}") for i in range(len(themes)))
+    total = funds.Book("", funds.aggregate_name("fund"), fund, None, "", "", "", False, nets)
+
+    async def rows(conn, sql, ids):
+        return [{"theme": t} for t in themes]
+
+    monkeypatch.setattr(funds, "rows", rows)
+    monkeypatch.setattr(
+        pf,
+        "_position",
+        lambda name, r: pf.schema().Position(name, "AAPL", "equity", 10, theme=r["theme"]),
+    )
+    (p,) = await pf.PositionsFile().fetch_aggregate(None, total)
+    assert (p.theme, p.quantity) == (merged, 10 * len(themes))
+
+
 async def test_management_reads_the_fund_netted(monkeypatch):
     from datetime import date
 
