@@ -198,6 +198,15 @@ def tool_env(monkeypatch):
     monkeypatch.setattr(db_mod, "get_db_connection", db)
     monkeypatch.setattr(approvals.funds, "fetch_scope", fetch_scope)
     monkeypatch.setattr(langgraph.types, "interrupt", interrupt)
+    answer["verdict"] = {"decision": "ok", "reasons": [], "warnings": [], "after": [],
+                         "nav": 1e6, "nav_source": "funds.json"}
+    answer["checked"] = []
+
+    async def server_check(user_id, portfolio, row, theme):
+        answer["checked"].append((user_id, portfolio, row, theme))
+        return answer["verdict"]
+
+    monkeypatch.setattr(approvals, "server_check", server_check)
     return approvals.make_tool("u1"), conn, asked, answer
 
 
@@ -318,3 +327,31 @@ def test_the_approval_tool_is_main_agent_only_and_needs_the_skill():
     assert [t.name for t in sets[0].tools] == ["approve_simulated_fill"]
     assert AGENT.tool_sets(SimpleNamespace(user_id=None, own_data=True)) == ()
     assert AGENT.tool_sets(SimpleNamespace(user_id="u1", own_data=False)) == ()
+
+
+@pytest.mark.asyncio
+async def test_the_server_checks_the_limits_itself_before_asking(tool_env):
+    """Whatever the agent says, a fill the server's own check blocks, or
+    can't price, is never put to the person; a warning it finds is shown."""
+    tool, conn, asked, answer = tool_env
+    for decision in ("block", "unverified"):
+        answer["verdict"] = {**answer["verdict"], "decision": decision, "reasons": ["single_name 12% (NVDA)"]}
+        reply = json.loads(await tool.ainvoke({**ARGS, "risk_decision": "ok"}))
+        assert reply["approved"] is False and "single_name 12% (NVDA)" in reply["refused"][0], reply
+    assert asked == [] and conn.table == {}
+    assert answer["checked"][0] == ("u1", "eq", {"symbol": "NVDA", "instrument_type": "equity",
+                                                 "quantity": 632, "price": 124.1}, "")
+    answer["verdict"] = {**answer["verdict"], "decision": "warn", "reasons": [],
+                         "warnings": ["single_name 8.0% of NAV (NVDA) past warn 7.0%"]}
+    answer["value"] = {"decisions": [{"type": "approve", "message": approvals.APPROVE}]}
+    reply = json.loads(await tool.ainvoke({**ARGS, "risk_decision": "ok"}))
+    question = asked[0]["action_requests"][0]["question"]
+    assert "server warn" in question and "past warn 7.0%" in question, question
+    assert reply["approved"]
+
+
+def test_an_options_terms_reach_the_check():
+    row = approvals.trade_row("AAA270115C00100000", 2, 3.5, "option", strike=100.0,
+                              expiry="2027-01-15", right="C", underlying="aaa", multiplier=100)
+    assert row["underlying"] == "AAA" and row["strike"] == 100.0 and row["right"] == "C"
+    assert "strike" not in approvals.trade_row("AAA", 1, 1.0, "equity")

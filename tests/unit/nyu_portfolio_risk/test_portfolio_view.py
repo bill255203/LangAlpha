@@ -273,3 +273,78 @@ def test_the_program_answers_as_it_is_started():
         "expired": [old.key],
         "lots": [{"key": "AAA", "quantity": 100.0, "unrealized": None}],
     }
+
+
+# ---- a fill checked on the server before the person is asked
+
+
+def _priced(rows, by_theme=None):
+    """Figures for {symbol: exposure}, each priced at 1."""
+    positions = [_position(s, q) for s, q in rows.items()]
+    return _figures({p.key: 1.0 for p in positions}, positions, by_theme=by_theme or {"(none)": 0.0})
+
+
+@pytest.fixture
+def valuation(monkeypatch):
+    answer, asked = {}, []
+
+    async def run(request):
+        asked.append(json.loads(request))
+        return answer.get("value")
+
+    monkeypatch.setattr(portfolio_view, "_run_valuation", run)
+    return answer, asked
+
+
+@pytest.mark.asyncio
+async def test_the_server_blocks_a_fill_past_a_limit_behind_a_larger_breach(valuation):
+    """AAA is already past the 10% single-name block. Buying BBB to 12% is
+    refused, though the book's largest name doesn't change."""
+    answer, asked = valuation
+    data = _data([_position("AAA", 150_000), _position("BBB", 50_000)])
+    answer["value"] = {
+        "figures": _priced({"AAA": 150_000, "BBB": 50_000}),
+        "after": _priced({"AAA": 150_000, "BBB": 120_000}),
+        "lots": [], "expired": [],
+    }
+    trade = {"symbol": "BBB", "instrument_type": "equity", "quantity": 70_000, "price": 1.0}
+    v = await portfolio_view.check_trade(data, trade)
+    assert v["decision"] == "block" and any("(BBB)" in r for r in v["reasons"]), v
+    assert asked[0]["trade"]["portfolio"] == "eq" and asked[0]["trade"]["quantity"] == 70_000
+    # A smaller step that stays under the warn level is fine.
+    answer["value"]["after"] = _priced({"AAA": 150_000, "BBB": 60_000})
+    assert (await portfolio_view.check_trade(data, {**trade, "quantity": 10_000}))["decision"] == "ok"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value, why", [
+    (None, "could not be fetched"),
+    ({"figures": None, "after": None, "problems": ["trade: quantity must not be 0"]}, "does not parse"),
+    ({"figures": _priced({"AAA": 50_000}),
+      "after": _figures({"AAA": 1.0}, [_position("AAA", 50_000), _position("NEW", 10)])}, "no price for NEW"),
+])
+async def test_a_fill_the_server_cannot_check_is_unverified(valuation, value, why):
+    answer, _ = valuation
+    answer["value"] = value
+    v = await portfolio_view.check_trade(
+        _data([_position("AAA", 50_000)]),
+        {"symbol": "NEW", "instrument_type": "equity", "quantity": 10, "price": 5.0},
+    )
+    assert v["decision"] == "unverified" and why in v["reasons"][0], v
+
+
+def test_the_program_reports_a_fill_that_does_not_parse():
+    old = positions_schema().Position(
+        "eq", "OLD", "option", 1, strike=10, expiry=date(2020, 1, 17), right="C",
+        underlying="AAA", multiplier=100,
+    )
+    request = json.loads(portfolio_view._request(_data([old])))
+    request["trade"] = {"portfolio": "eq", "date": "2026-12-28", "symbol": "AAA",
+                        "instrument_type": "equity", "quantity": 0, "price": 1.0}
+    done = subprocess.run(
+        [sys.executable, "-I", str(portfolio_view._SCRIPT)],
+        input=json.dumps(request), capture_output=True, text=True, timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+    out = json.loads(done.stdout)
+    assert out["after"] is None and out["problems"], out

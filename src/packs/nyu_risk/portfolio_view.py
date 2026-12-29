@@ -321,3 +321,67 @@ def build_view(data: BookData, valued: dict[str, Any]) -> dict[str, Any]:
         "holdings": holdings,
         "limits": _limits(data, figures),
     }
+
+
+# ---- a trade checked on the server
+
+
+async def check_trade(data: BookData, trade: dict[str, Any], theme: str = "") -> dict[str, Any]:
+    """The book's limits after one trade, computed here and not taken from
+    the agent: the same measure and verdict as the risk engine's
+    ``check_limits``, the traded name and theme included.
+
+    {"decision": ok|warn|block|unverified, "reasons", "warnings", "after":
+    [rows], "nav", "nav_source"}. ``unverified`` (no price for the book or
+    the trade, pricing failed or timed out, a trade that doesn't parse) is
+    treated as a block by the caller: a fill nobody could check is never
+    put to the person."""
+    name = data.book.name
+    request = json.loads(_request(data))
+    request["trade"] = {"portfolio": name, "date": date.today().isoformat(), **trade}
+    request["theme"] = theme
+    result = await _run_valuation(json.dumps(request))
+
+    def unverified(why: str) -> dict[str, Any]:
+        return {"decision": "unverified", "reasons": [why], "warnings": [], "after": [],
+                "nav": data.nav, "nav_source": None}
+
+    if result is None:
+        return unverified("the prices could not be fetched in time; try again later")
+    if result.get("problems"):
+        return unverified("the fill does not parse: " + "; ".join(result["problems"]))
+    after = result.get("after")
+    if after is None:
+        # The trade closes the book: nothing is left at risk.
+        return {"decision": "ok", "reasons": [], "warnings": [], "after": [],
+                "nav": data.nav, "nav_source": "funds.json" if data.nav else None}
+    symbol = str(trade.get("symbol", "")).upper()
+    mine = [h for h in after["holdings"] if (h.get("symbol") or "").upper() == symbol]
+    if any(h["price"] is None for h in mine) or not after["summary"].get("n_priced"):
+        return unverified(f"no price for {symbol}: its size against the limits is unknown")
+    before = result.get("figures")
+    if before is not None and not before["summary"].get("n_priced"):
+        return unverified("no price for the book: its limits are unknown")
+
+    lim = limits_schema()
+    levels = lim.effective(data.fund_limits, data.book_limits)
+    empty = {"summary": {}, "holdings": [], "by_theme": {}}
+    m_before = lim.measure(before or empty, data.nav, data.pnl)
+    m_after = lim.measure(after, data.nav, data.pnl)
+    rows_before, rows_after = lim.check(m_before, levels), lim.check(m_after, levels)
+    traded = lim.traded_rows(
+        m_before, m_after, levels,
+        {str(trade.get("underlying") or symbol).upper()},
+        {theme} if theme else set(),
+    )
+    gross_before = ((before or empty)["summary"].get("gross_exposure")) or 0.0
+    gross_after = after["summary"].get("gross_exposure") or 0.0
+    verdict = lim.pre_trade(
+        rows_before, rows_after, adds_risk=gross_after > gross_before + _EPS, traded=traded
+    )
+    return {
+        **verdict,
+        "after": [{k: r[k] for k in ("limit", "value", "warn", "block", "status", "on")} for r in rows_after],
+        "nav": m_after["nav"],
+        "nav_source": m_after["nav_source"],
+    }

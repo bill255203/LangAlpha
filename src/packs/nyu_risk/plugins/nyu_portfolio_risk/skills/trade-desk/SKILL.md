@@ -57,7 +57,7 @@ v = check_limits(portfolio=fill["portfolio"], symbol=fill["symbol"], quantity=fi
 decision = v["data"]["verdict"]["decision"]
 ```
 
-If `decision` is `block`, stop and say so. Otherwise call `approve_simulated_fill` with the fill's portfolio, symbol, signed quantity, price, `risk_decision=decision`, its instrument type, and a `summary` of two sentences: the thesis and stop, the risk manager's view and any warning (and that it was resized, if `resized`). Then wait: the person answers in the chat.
+If `decision` is `block`, stop and say so. Otherwise call `approve_simulated_fill` with the fill's portfolio, symbol, signed quantity, price, `risk_decision=decision`, its instrument type (an option's `strike`, `expiry`, `right`, `underlying`, `multiplier`; a new name's `theme`), and a `summary` of two sentences: the thesis and stop, the risk manager's view and any warning (and that it was resized, if `resized`). The server then prices the book itself and checks the limits again; it refuses a fill past a block, or one it can't price, without asking, and the question shows its verdict. Report a refusal as it came. Then wait: the person answers in the chat.
 
 ## 5. Record it (only on approval)
 

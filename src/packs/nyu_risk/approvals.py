@@ -8,6 +8,12 @@ only that answer resumes it, so the agent can't answer for them. On
 id, ``sim-...``, which the fill is recorded under. ``trades.json`` refuses a
 new ``sim-`` fill that matches no unused approval (``check_sim_fills``), so a
 simulated fill nobody approved is never saved. Nothing reaches a broker.
+
+Before asking, the server prices the book with and without the fill and
+judges it against the book's limits itself (``portfolio_view.check_trade``),
+whatever ``risk_decision`` the agent passed: a fill past a block limit, or
+one that can't be checked (no prices, pricing timed out), is refused unasked.
+The question shows the server's verdict.
 """
 
 from __future__ import annotations
@@ -110,6 +116,60 @@ def problems_of(
     return out
 
 
+def trade_row(
+    symbol: str,
+    quantity: float,
+    price: float,
+    instrument_type: str,
+    *,
+    strike: float | None = None,
+    expiry: str = "",
+    right: str = "",
+    underlying: str = "",
+    multiplier: float | None = None,
+) -> dict[str, Any]:
+    """The fill as a trades.json row, less portfolio and date."""
+    row: dict[str, Any] = {
+        "symbol": symbol,
+        "instrument_type": instrument_type,
+        "quantity": quantity,
+        "price": price,
+    }
+    for key, value in (
+        ("strike", strike),
+        ("expiry", expiry),
+        ("right", right),
+        ("underlying", underlying.strip().upper()),
+        ("multiplier", multiplier),
+    ):
+        if value not in (None, ""):
+            row[key] = value
+    return row
+
+
+def refusal_of(verdict: dict[str, Any]) -> list[str] | None:
+    """What stops the fill from being put to the person, or None."""
+    if verdict["decision"] == "block":
+        return ["the server's limit check blocks this fill: " + "; ".join(verdict["reasons"])]
+    if verdict["decision"] == "unverified":
+        return [
+            "the server could not check this fill against the limits, so it is"
+            " not put to the person: " + "; ".join(verdict["reasons"])
+        ]
+    return None
+
+
+async def server_check(
+    user_id: str, portfolio: str, row: dict[str, Any], theme: str
+) -> dict[str, Any]:
+    from src.packs.nyu_risk import portfolio_view
+    from src.server.pack_api.db import get_db_connection
+
+    async with get_db_connection() as conn:
+        data = await portfolio_view.fetch_book(conn, user_id, portfolio)
+    return await portfolio_view.check_trade(data, row, theme)
+
+
 def make_tool(user_id: str | None) -> Any:
     from langchain_core.tools import tool
     from langgraph.types import interrupt
@@ -123,11 +183,19 @@ def make_tool(user_id: str | None) -> Any:
         risk_decision: str,
         instrument_type: str = "equity",
         summary: str = "",
+        theme: str = "",
+        strike: float | None = None,
+        expiry: str = "",
+        right: str = "",
+        underlying: str = "",
+        multiplier: float | None = None,
     ) -> str:
         """Ask the person to approve one SIMULATED fill, and wait for them.
 
         Call it only after check_limits passed the fill (risk_decision "ok"
-        or "warn"; a "block" is refused unasked). The chat shows the person
+        or "warn"; a "block" is refused unasked). The server then checks the
+        limits again itself and refuses a fill past a block, or one it can't
+        price, without asking. The chat shows the person
         the fill and two options; the run waits for their answer, which no
         agent can give. On approval the reply carries the fill's id: record
         the fill with ledger.record_fill under exactly that fill_id,
@@ -144,6 +212,9 @@ def make_tool(user_id: str | None) -> Any:
             instrument_type: equity, etf, option, future...
             summary: One or two sentences for the person: the thesis, the
                 stop and the risk-manager's view, with any warning.
+            theme: The theme of a name the book doesn't hold yet.
+            strike, expiry, right, underlying, multiplier: an option's terms,
+                as for check_limits.
         """
         if not user_id:
             return json.dumps(
@@ -158,6 +229,20 @@ def make_tool(user_id: str | None) -> Any:
         problems = problems_of(scope, name, symbol_, quantity, price, risk_decision)
         if problems:
             return json.dumps({"approved": False, "refused": problems})
+        row = trade_row(
+            symbol_, quantity, price, instrument_type,
+            strike=strike, expiry=expiry, right=right,
+            underlying=underlying, multiplier=multiplier,
+        )
+        verdict = await server_check(user_id, name, row, theme.strip())
+        refused = refusal_of(verdict)
+        if refused:
+            return json.dumps({"approved": False, "refused": refused, "verdict": verdict})
+        checked = verdict["decision"]
+        if verdict["warnings"]:
+            checked += " (" + "; ".join(verdict["warnings"]) + ")"
+        if (verdict.get("nav_source") or "").startswith("assumed"):
+            checked += "; no NAV set, gross exposure stands in"
         response = interrupt(
             {
                 "action_requests": [
@@ -169,7 +254,7 @@ def make_tool(user_id: str | None) -> Any:
                             quantity,
                             price,
                             instrument_type,
-                            risk_decision,
+                            "server " + checked,
                             summary,
                         ),
                         "options": [APPROVE, REJECT],
@@ -201,7 +286,12 @@ def make_tool(user_id: str | None) -> Any:
                         quantity,
                         price,
                         json.dumps(
-                            {"risk_decision": risk_decision, "summary": summary[:600]}
+                            {
+                                "risk_decision": risk_decision,
+                                "server_decision": verdict["decision"],
+                                "server_warnings": verdict["warnings"],
+                                "summary": summary[:600],
+                            }
                         ),
                     ),
                 )
