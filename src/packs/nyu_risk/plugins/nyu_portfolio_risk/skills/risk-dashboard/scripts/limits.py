@@ -224,7 +224,11 @@ def pre_trade(
     for r in after:
         b = was.get(r["limit"], {})
         if r["limit"] == "drawdown":
-            if r["status"] == "block" and adds_risk:
+            if r["value"] is None and adds_risk:
+                warnings.append(
+                    "drawdown could not be measured (no recorded daily P&L for this book): check it by hand"
+                )
+            elif r["status"] == "block" and adds_risk:
                 reasons.append(f"drawdown {r['value']:.1%} of NAV is past {r['block']:.0%}: no new risk")
             elif r["status"] == "warn" and adds_risk:
                 warnings.append(f"drawdown {r['value']:.1%} of NAV is past {r['warn']:.0%}: reduce risk")

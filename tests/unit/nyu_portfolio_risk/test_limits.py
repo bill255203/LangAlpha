@@ -101,3 +101,15 @@ def test_a_limit_that_cannot_be_measured_is_not_passed_silently(lim):
     v = lim.pre_trade(rows, rows, adds_risk=True)
     assert v["decision"] == "warn" and any("var_99_1d could not be measured" in w for w in v["warnings"])
     assert lim.pre_trade(rows, rows, adds_risk=False)["decision"] == "ok"
+
+
+def test_no_recorded_pnl_means_the_drawdown_warns(lim):
+    limits = lim.effective()
+    small = _figures(aaa=10_000, bbb=-5_000, var=100, worst=-100)
+    rows = lim.check(lim.measure(small, 1_000_000, None), limits)
+    assert {r["status"] for r in rows if r["limit"] == "drawdown"} == {"unknown"}
+    v = lim.pre_trade(rows, rows, adds_risk=True)
+    assert v["decision"] == "warn" and any("drawdown could not be measured" in w for w in v["warnings"])
+    assert lim.pre_trade(rows, rows, adds_risk=False)["decision"] == "ok", "cutting risk needs no P&L history"
+    rows = lim.check(lim.measure(small, 1_000_000, [100, 200]), limits)
+    assert lim.pre_trade(rows, rows, adds_risk=True)["decision"] == "ok"
