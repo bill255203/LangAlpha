@@ -230,6 +230,8 @@ def pre_trade(
                 warnings.append(f"drawdown {r['value']:.1%} of NAV is past {r['warn']:.0%}: reduce risk")
             continue
         if r["value"] is None:
+            if adds_risk:
+                warnings.append(f"{r['limit']} could not be measured: check it by hand")
             continue
         worse = b.get("value") is None or r["value"] > b["value"] + _EPS
         if not worse:

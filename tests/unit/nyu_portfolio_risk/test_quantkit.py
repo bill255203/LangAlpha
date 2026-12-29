@@ -162,3 +162,41 @@ def test_trade_plan_caps_the_weight(qk):
         qk.trade_plan(px, "hold", 100_000)
     with pytest.raises(ValueError):
         qk.trade_plan(px.iloc[:5], "buy", 100_000)
+
+
+def _daily(seed=11, n=500, mu=0.0004, sd=0.01):
+    idx = pd.bdate_range("2024-01-02", periods=n)
+    return pd.Series(np.random.default_rng(seed).normal(mu, sd, n), index=idx)
+
+
+def test_performance_takes_an_annual_risk_free_rate(qk):
+    pytest.importorskip("quantstats")
+    ret = _daily()
+    rf = 0.04
+    daily_rf = (1 + rf) ** (1 / 252) - 1
+    ex = ret - daily_rf
+    out = qk.performance(ret, rf=rf)
+    assert out["sharpe"] == pytest.approx(ex.mean() / ex.std(ddof=1) * np.sqrt(252), rel=1e-9)
+    downside = np.sqrt((ex[ex < 0] ** 2).sum() / ex.count())
+    assert out["sortino"] == pytest.approx(ex.mean() / downside * np.sqrt(252), rel=1e-9)
+    # The rate counts: 4% lowers the Sharpe by about 0.04 / annual vol.
+    zero = qk.performance(ret, rf=0.0)["sharpe"]
+    assert zero - out["sharpe"] == pytest.approx(daily_rf / ex.std(ddof=1) * np.sqrt(252), rel=1e-9)
+    assert zero - out["sharpe"] > 0.2
+
+
+def test_risk_free_rate_never_falls_back_to_zero(qk, monkeypatch):
+    idx = pd.bdate_range("2026-12-14", periods=5)
+    monkeypatch.setattr(qk, "closes", lambda s, start, end=None: pd.DataFrame({"^IRX": [4.1, 4.0, 3.9, 3.95, 3.92]}, index=idx))
+    rate, as_of = qk.risk_free_rate()
+    assert rate == pytest.approx(0.0392) and as_of == idx[-1].date().isoformat()
+    monkeypatch.setattr(qk, "closes", lambda s, start, end=None: pd.DataFrame({"^IRX": [np.nan]}, index=idx[:1]))
+    with pytest.raises(LookupError):
+        qk.risk_free_rate()
+
+    def down(s, start, end=None):
+        raise ConnectionError("no network")
+
+    monkeypatch.setattr(qk, "closes", down)
+    with pytest.raises(LookupError):
+        qk.risk_free_rate()

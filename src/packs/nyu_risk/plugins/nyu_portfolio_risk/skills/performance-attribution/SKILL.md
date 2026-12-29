@@ -18,7 +18,7 @@ Say in the first line which one you used.
 
 ## Compute, in one `execute_code` call
 
-For a book with recorded P&L, or `"total"`, the risk engine's `get_performance(portfolio, rf=rf)` returns the stats and the beta/residual split by strategy below in one call; quote it. For anything more (by position, per regime, factor regression on the P&L, holding periods), use `dashboard/quantkit.py`, so the figures match every other run:
+For a book with recorded P&L, or `"total"`, the risk engine's `get_performance(portfolio)` (or `rf=` to set the rate) returns the stats and the beta/residual split by strategy below in one call; quote it. For anything more (by position, per regime, factor regression on the P&L, holding periods), use `dashboard/quantkit.py`, so the figures match every other run:
 
 ```python
 import sys; sys.path.insert(0, "dashboard")
@@ -35,8 +35,8 @@ periods = qk.holding_periods(qk.load_trades())      # entries, exits, closed pos
 What each figure means and how to report it:
 
 - Daily P&L in dollars, per position and for the book; daily return = P&L over the day's gross exposure (replayed: today's gross).
-- Benchmark `SPY` from `fetch_history`; risk-free `^IRX`.
-- **quantstats** on the daily return series: `qs.stats.cagr`, `sharpe`, `sortino`, `volatility`, `max_drawdown`, `qs.stats.drawdown_details(qs.stats.to_drawdown_series(returns))` (the five worst: start, trough, recovery, depth, days), `win_rate`, `payoff_ratio`, `profit_factor`, `qs.stats.greeks(returns, benchmark)` for alpha and beta. Pass `rf` as the daily rate.
+- Benchmark `SPY` from `fetch_history`; risk-free `rf, as_of = qk.risk_free_rate()` (latest `^IRX`, annual decimal); `get_performance` reads it itself when `rf` is left out. If it can't be read, ask for a rate; never use 0% silently.
+- **quantstats** on the daily return series: `qs.stats.cagr`, `sharpe`, `sortino`, `volatility`, `max_drawdown`, `qs.stats.drawdown_details(qs.stats.to_drawdown_series(returns))` (the five worst: start, trough, recovery, depth, days), `win_rate`, `payoff_ratio`, `profit_factor`, `qs.stats.greeks(returns, benchmark)` for alpha and beta. Pass `rf` as the annual rate with `periods=252`; quantstats makes it daily itself.
 - **Hit rate and payoff** per position and per strategy: share of days with positive P&L, and average win over average loss.
 - **Factor exposure**: the Fama-French five factors and momentum (`qk.factor_exposure`); a factor with |t| over 2 explains part of the P&L, and the alpha left after them is the stricter measure of skill than alpha to SPY alone. The factor library lags about two months; say through which date.
 - **Dollar vs risk-normalised**: each position's and strategy's total P&L, and the same divided by its average daily P&L volatility (P&L per unit of risk) and by its share of the book's VaR. A big dollar winner with a worse risk-normalised rank is the finding.

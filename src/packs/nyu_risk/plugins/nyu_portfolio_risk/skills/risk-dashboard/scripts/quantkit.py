@@ -447,11 +447,11 @@ def performance(
 ) -> dict[str, Any]:
     """quantstats on a daily return series: CAGR, vol, Sharpe, Sortino, max
     drawdown, hit rate, payoff, profit factor, alpha and beta, the five worst
-    drawdowns. ``rf`` is annual."""
+    drawdowns. ``rf`` is annual (0.04 = 4%): quantstats turns it into a daily
+    rate itself, so it is passed as it is, with the periods a year."""
     import quantstats as qs
 
     ret = ret.dropna()
-    rfd = rf / TRADING_DAYS
     dd = qs.stats.drawdown_details(qs.stats.to_drawdown_series(ret))
     worst = (
         dd.sort_values("max drawdown").head(5)[
@@ -464,8 +464,9 @@ def performance(
         "days": int(len(ret)),
         "cagr": float(qs.stats.cagr(ret)),
         "volatility": float(qs.stats.volatility(ret)),
-        "sharpe": float(qs.stats.sharpe(ret, rf=rfd)),
-        "sortino": float(qs.stats.sortino(ret, rf=rfd)),
+        "sharpe": float(qs.stats.sharpe(ret, rf=rf, periods=TRADING_DAYS)),
+        "sortino": float(qs.stats.sortino(ret, rf=rf, periods=TRADING_DAYS)),
+        "rf": rf,
         "max_drawdown": float(qs.stats.max_drawdown(ret)),
         "win_rate": float(qs.stats.win_rate(ret)),
         "payoff_ratio": float(qs.stats.payoff_ratio(ret)),
@@ -476,6 +477,20 @@ def performance(
         g = qs.stats.greeks(ret, benchmark.reindex(ret.index).fillna(0.0))
         out.update(alpha=float(g["alpha"]), beta=float(g["beta"]))
     return out
+
+
+def risk_free_rate(lookback_days: int = 14) -> tuple[float, str]:
+    """The latest 13-week T-bill yield (Yahoo ``^IRX``) as an annual decimal,
+    and its date. Raises ``LookupError`` when there is none, so a caller never
+    takes 0% for a rate it could not read."""
+    start = (pd.Timestamp.today() - pd.Timedelta(days=lookback_days)).date().isoformat()
+    try:
+        s = closes(["^IRX"], start)["^IRX"].dropna()
+    except Exception as e:  # noqa: BLE001
+        raise LookupError(f"^IRX could not be read: {e}") from None
+    if s.empty or not math.isfinite(float(s.iloc[-1])):
+        raise LookupError(f"no ^IRX close since {start}")
+    return float(s.iloc[-1]) / 100.0, s.index[-1].date().isoformat()
 
 
 def beta_split(

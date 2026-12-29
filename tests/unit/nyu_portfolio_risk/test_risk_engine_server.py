@@ -154,3 +154,33 @@ def test_check_limits_reads_the_funds_limits_and_judges_a_trade(engine):
     new = server.check_limits("eq", symbol="DDD", quantity=10, theme="tech")
     assert "error" not in new and ["AAA", "BBB", "DDD"] in calls
     assert server.check_limits("total")["error"] == "not_found"
+
+
+def test_get_performance_reads_the_rate_or_says_it_cannot(engine, monkeypatch):
+    pytest.importorskip("quantstats")
+    import numpy as np
+    import pandas as pd
+
+    server, *_ = engine
+    _, qk = server._modules()
+    idx = pd.bdate_range("2026-01-02", periods=200)
+    rng = np.random.default_rng(5)
+    rows = [[d.date().isoformat(), 1_000_000, float(x)] for d, x in zip(idx, rng.normal(400, 8000, len(idx)))]
+    profile = server._profile_file("positions.json").parent
+    (profile / "pnl.json").write_text(json.dumps({"portfolios": [{"name": "eq", "columns": ["date", "gross_exposure", "pnl"], "rows": rows}]}))
+    spy = pd.DataFrame({"SPY": 100 * np.cumprod(1 + rng.normal(0, 0.01, len(idx)))}, index=idx)
+
+    def closes(symbols, start, end=None):
+        if symbols == ["^IRX"]:
+            raise ConnectionError("Yahoo down")
+        return spy
+
+    monkeypatch.setattr(qk, "closes", closes)
+    reply = server.get_performance("eq")
+    assert reply["error"] == "upstream_error" and "pass rf" in reply["detail"]
+    given = server.get_performance("eq", rf=0.04)
+    assert "error" not in given and given["data"]["rf"] == 0.04 and given["data"]["rf_source"] == "given"
+    monkeypatch.setattr(qk, "risk_free_rate", lambda: (0.0392, "2026-12-24"))
+    auto = server.get_performance("eq")
+    assert auto["data"]["rf_source"] == "^IRX close 2026-12-24"
+    assert auto["data"]["stats"]["sharpe"] > given["data"]["stats"]["sharpe"]

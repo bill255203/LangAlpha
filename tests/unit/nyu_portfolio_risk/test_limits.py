@@ -93,3 +93,11 @@ def test_past_the_drawdown_block_no_new_risk(lim):
     rows = lim.check(lim.measure(small, 1_000_000, deep), limits)
     assert lim.pre_trade(rows, rows, adds_risk=True)["decision"] == "block"
     assert lim.pre_trade(rows, rows, adds_risk=False)["decision"] == "ok"
+
+
+def test_a_limit_that_cannot_be_measured_is_not_passed_silently(lim):
+    limits = lim.effective()
+    rows = lim.check(lim.measure(_figures(aaa=10_000, bbb=-5_000, var=None, worst=-100), 1_000_000), limits)
+    v = lim.pre_trade(rows, rows, adds_risk=True)
+    assert v["decision"] == "warn" and any("var_99_1d could not be measured" in w for w in v["warnings"])
+    assert lim.pre_trade(rows, rows, adds_risk=False)["decision"] == "ok"

@@ -495,18 +495,23 @@ def get_factor_exposure(portfolio: Portfolio = "total") -> _OUT_FACTORS:
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_performance(portfolio: Portfolio = "total", rf: float = 0.0) -> _OUT_PERF:
+def get_performance(
+    portfolio: Portfolio = "total", rf: Optional[float] = None
+) -> _OUT_PERF:
     """Performance of recorded daily P&L (pnl.json), not a replay: return,
     volatility, Sharpe, Sortino, drawdowns, hit rate, alpha and beta to the
     benchmark, and each strategy's P&L split into beta and residual.
 
     Args:
         portfolio: A book with recorded P&L, or "total" for all of them summed.
-        rf: Annual risk-free rate as a decimal, e.g. 0.04.
+        rf: Annual risk-free rate as a decimal, e.g. 0.04. Left out, the
+            latest 13-week T-bill yield (^IRX); if that can't be read, an
+            error asks for rf rather than taking 0%.
 
     Returns:
         dict: {portfolio, count, data, source}.
-        data: {days, start, end, pnl, stats, by_strategy}. stats: cagr,
+        data: {days, start, end, pnl, rf, rf_source, stats, by_strategy}.
+        stats: cagr,
         volatility, sharpe, sortino, max_drawdown, win_rate, payoff_ratio,
         profit_factor, alpha, beta, worst_drawdowns. by_strategy: {name: {pnl,
         beta_pnl, residual, residual_t, beta, pnl_per_risk}}; USD. Returns are
@@ -544,6 +549,18 @@ def get_performance(portfolio: Portfolio = "total", rf: float = 0.0) -> _OUT_PER
             raise _NoData(
                 f"no recorded P&L for {target!r}; recorded: {', '.join(sorted(frames))} or total"
             )
+        if rf is None:
+            try:
+                rf, as_of = qk.risk_free_rate()
+            except LookupError as e:
+                return make_error(
+                    "upstream_error",
+                    f"{e}; pass rf (annual decimal, e.g. 0.04) to compute Sharpe and Sortino",
+                    portfolio=portfolio,
+                )
+            rf_source = f"^IRX close {as_of}"
+        else:
+            rf_source = "given"
         f = f[f["gross"].shift(1) > 0]
         strat = strat.loc[f.index]
         bench = qk.closes(["SPY"], f.index[0].date().isoformat())["SPY"].pct_change()
@@ -552,6 +569,8 @@ def get_performance(portfolio: Portfolio = "total", rf: float = 0.0) -> _OUT_PER
             "start": f.index[0].date().isoformat(),
             "end": f.index[-1].date().isoformat(),
             "pnl": float(f["pnl"].sum()),
+            "rf": rf,
+            "rf_source": rf_source,
             "stats": qk.performance(f["ret"], bench, rf=rf),
             "by_strategy": qk.beta_split(strat, f["gross"], bench).to_dict("index"),
         }
