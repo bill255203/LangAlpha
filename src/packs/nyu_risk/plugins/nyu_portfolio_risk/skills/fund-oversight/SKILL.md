@@ -34,7 +34,7 @@ For each: the fund's 1-day VaR and ES (99%, provisional, 暫定), each book's st
 
 Answer in two to five lines, number first, then the one reason behind it, then the source and date. Common ones:
 
-- "How is the fund doing?" `get_performance("<fund>-aggregate")` for the return and drawdown, `get_risk` for today's VaR and gross, and the books' P&L this month from `pnl.json`.
+- "How is the fund doing?" `get_performance("<fund>-aggregate")` for the return and drawdown, `get_risk("<fund>-aggregate")` for today's VaR and gross, and the books' P&L this month from `pnl.json`.
 - "Who is driving the risk?" component ES shares from `get_fund_risk`.
 - "What if markets fall 10%?" `run_scenario("<fund>-aggregate", equity_shock_pct=-10)`.
 - "Should we move capital to X?" the allocation comparison, with its limits.

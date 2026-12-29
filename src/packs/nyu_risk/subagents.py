@@ -27,8 +27,12 @@ SUBAGENTS = (
             "which of the fund's risk limits are at warn or block, and returns at most five "
             "concrete adjustments with the risk each removes. Also reviews a "
             "proposed trade against the limits (ok, warn, block) and reports "
-            "P&L from the recorded fills. Give it the book name (or 'total') and, for a "
-            "trade review, the symbol, side, quantity, price and stop."
+            "P&L from the recorded fills. It can't see this conversation: always "
+            "give it the book name ('total' only when the user asks about every "
+            "book together) and, for a trade review, the symbol, side, quantity, "
+            "price and stop. Its result opens with the book it used: if that is "
+            "not the one the user asked about, send it back with the right one "
+            "before you answer, and name the book in your answer."
         ),
         role_prompt=(
             "You are the fund's risk manager. Follow the preloaded "
@@ -54,8 +58,9 @@ SUBAGENTS = (
             "and sizes it with a volatility stop from the fund's sizing "
             "settings, checked against its risk limits. Returns symbol, side, quantity, entry, stop "
             "loss, rationale and what would invalidate it, as a proposal "
-            "only: it never places an order. Give it the symbol and, if "
-            "known, the capital or the book to size against."
+            "only: it never places an order. It can't see this conversation: "
+            "give it the symbol and the book to size against, by name, or the "
+            "capital when there is no book."
         ),
         role_prompt=(
             "You are a trader who writes trade proposals for a person to "

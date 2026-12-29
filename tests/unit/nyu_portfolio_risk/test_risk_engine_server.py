@@ -53,6 +53,42 @@ def test_every_tool_reads_only_and_documents_its_reply(server):
         assert returns.startswith("dict:") and "On error" in returns, t.name
 
 
+BOOK_TOOLS = (
+    "get_risk",
+    "get_stress",
+    "run_scenario",
+    "get_factor_exposure",
+    "get_performance",
+    "get_ledger",
+    "check_limits",
+    "optimize_book",
+)
+
+
+def test_a_book_must_be_named(server, tmp_path, monkeypatch):
+    """No tool falls back to "total": every book's figures would pass for one's."""
+    tools = {t.name: t for t in asyncio.run(server.mcp.list_tools())}
+    for name in BOOK_TOOLS:
+        t = tools[name]
+        schema = getattr(t, "input_schema", None) or t.inputSchema
+        assert "portfolio" in schema["required"], name
+    with pytest.raises(TypeError, match="portfolio"):
+        server.get_risk()
+
+    # A blank name is refused too, before anything is priced.
+    monkeypatch.setattr(server, "_book", lambda: {"books": {}, "results": {}})
+    monkeypatch.setattr(server, "_trades", lambda: [object()])
+    profile = tmp_path / ".agents/user/profile"
+    profile.mkdir(parents=True)
+    (profile / "pnl.json").write_text('{"books": []}', encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    for name in ("get_risk", "get_stress", "get_factor_exposure", "get_ledger"):
+        reply = getattr(server, name)(" ")
+        assert reply["error"] == "invalid_argument" and "total" in reply["detail"], name
+    reply = server.run_scenario("", equity_shock_pct=-10)
+    assert reply["error"] == "invalid_argument" and "name the book" in reply["detail"]
+
+
 def test_list_portfolios_reads_the_profile(server, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     reply = server.list_portfolios()

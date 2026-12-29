@@ -63,6 +63,12 @@ Limits are shares of a book's NAV with a warn and a block level: `var_99_1d`, `s
 
 An option past its expiry may stay saved; `refresh.py` leaves it out and lists it under `expired` in `risk.json`.
 
+## Which book
+
+- Use the book the user named, else the one this conversation, or the workspace's `agent.md`, is about. Several books and still unclear: ask which. `"total"` (every book netted) only when they ask about all of them together.
+- A subagent can't see the conversation: name the book in its task. When it returns, check that the book its figures name (the engine's `portfolio`) is the one asked about; if not, run it again with the right one before you answer.
+- Open every answer with risk figures with `Book: <name>`, in the user's language.
+
 ## Shared functions and data
 
 - **Risk figures come from the risk engine** (the `nyu_risk_engine` server; in code `from tools.nyu_risk_engine import get_risk, get_stress, run_scenario, get_factor_exposure, get_performance, get_fund_risk, list_portfolios`): exposure, VaR/ES, Greeks, the fixed stress scenarios, an ad-hoc equity, rates or historical-window scenario, factor exposure, performance of recorded P&L, for one book or `"total"`, and a fund's risk split by book (component ES) with a capital allocation comparison. It runs `refresh.py` and `quantkit.py`, so its figures are the dashboard's; quote them, never recompute them. Read the dashboard's JSON instead only when it is current and the engine is not offered.

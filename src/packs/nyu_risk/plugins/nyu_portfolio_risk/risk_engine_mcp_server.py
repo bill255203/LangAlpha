@@ -97,7 +97,7 @@ _OUT_LEDGER = output_model("NyuGetLedgerOutput", envelope_schema(OBJECT, echo=_E
 _OUT_LIMITS = output_model("NyuCheckLimitsOutput", envelope_schema(OBJECT, echo=_ECHO))
 _OUT_OPT = output_model("NyuOptimizeBookOutput", envelope_schema(OBJECT, echo=_ECHO))
 
-Portfolio = Annotated[str, Field(examples=["total"])]
+Portfolio = Annotated[str, Field(examples=["pm_equity", "total"])]
 
 
 # ---------------------------------------------------------------------------
@@ -223,10 +223,22 @@ def _book() -> dict[str, Any]:
     return _cache
 
 
+class _NoName(ValueError):
+    """No book named. Never read as "total": every book's figures would pass
+    for one book's."""
+
+
+def _target(portfolio: str) -> str:
+    name = portfolio.strip().lower()
+    if not name:
+        raise _NoName('name the book (list_portfolios), or "total" for every book netted')
+    return name
+
+
 def _figures(portfolio: str) -> dict[str, Any]:
     refresh, _ = _modules()
     state = _book()
-    name = portfolio.strip().lower() or "total"
+    name = _target(portfolio)
     if name not in state["results"]:
         if name == "total":
             positions = refresh._distinct(
@@ -246,6 +258,8 @@ def _failed(
     e: Exception, portfolio: str | None = None, echo: str = "portfolio"
 ) -> dict[str, Any]:
     extra = {echo: portfolio} if portfolio else {}
+    if isinstance(e, _NoName):
+        return make_error("invalid_argument", str(e), **extra)
     if isinstance(e, KeyError):
         names = sorted(_cache.get("books", {}))
         return make_error(
@@ -317,12 +331,13 @@ def list_portfolios() -> _OUT_LIST:
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_risk(portfolio: Portfolio = "total", holdings: bool = False) -> _OUT_RISK:
+def get_risk(portfolio: Portfolio, holdings: bool = False) -> _OUT_RISK:
     """Risk of one saved book, or "total" for every book netted: exposure, VaR/ES,
     concentration, Greeks and data gaps, at the last close. Provisional parameters.
 
     Args:
-        portfolio: A book name from list_portfolios, or "total".
+        portfolio: Required. A book name from list_portfolios, or "total" for
+            every book netted.
         holdings: True adds every position's row; else the 10 largest by |exposure|.
 
     Returns:
@@ -360,12 +375,13 @@ def get_risk(portfolio: Portfolio = "total", holdings: bool = False) -> _OUT_RIS
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_stress(portfolio: Portfolio = "total") -> _OUT_STRESS:
+def get_stress(portfolio: Portfolio) -> _OUT_STRESS:
     """The fixed stress scenarios on today's book: 2008, 2020, 2022 replayed at
     each holding's own returns, rates +100bp and equities -20%. Provisional.
 
     Args:
-        portfolio: A book name from list_portfolios, or "total".
+        portfolio: Required. A book name from list_portfolios, or "total" for
+            every book netted.
 
     Returns:
         dict: {portfolio, count, data, source}.
@@ -385,7 +401,7 @@ def get_stress(portfolio: Portfolio = "total") -> _OUT_STRESS:
 
 @mcp.tool(annotations=READ_ONLY)
 def run_scenario(
-    portfolio: Portfolio = "total",
+    portfolio: Portfolio,
     equity_shock_pct: Optional[float] = None,
     rates_shock_bp: Optional[float] = None,
     start: Optional[str] = None,
@@ -397,7 +413,8 @@ def run_scenario(
     or start and end (a historical window replayed at each holding's returns).
 
     Args:
-        portfolio: A book name from list_portfolios, or "total".
+        portfolio: Required. A book name from list_portfolios, or "total" for
+            every book netted.
         equity_shock_pct: Equity move in percent, e.g. -10 for a 10% fall.
         rates_shock_bp: Parallel rates move in basis points, e.g. 50.
         start: Window start YYYY-MM-DD, with end.
@@ -437,7 +454,7 @@ def run_scenario(
             date.fromisoformat(start), date.fromisoformat(end)
             s = {"id": "custom", "kind": "historical", "start": start, "end": end}
             s["name"] = label or f"{start} to {end}"
-        target = portfolio.strip().lower() or "total"
+        target = _target(portfolio)
         if target == "total":
             positions = refresh._distinct(
                 [p for ps in state["books"].values() for p in ps]
@@ -470,13 +487,14 @@ def run_scenario(
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_factor_exposure(portfolio: Portfolio = "total") -> _OUT_FACTORS:
+def get_factor_exposure(portfolio: Portfolio) -> _OUT_FACTORS:
     """Fama-French five factors and momentum regressed on today's book replayed
     over 2y: betas, dollar exposure, t-stats, R² and alpha. The factor library
     runs about two months behind; end says through when.
 
     Args:
-        portfolio: A book name from list_portfolios, or "total".
+        portfolio: Required. A book name from list_portfolios, or "total" for
+            every book netted.
 
     Returns:
         dict: {portfolio, count, data, source}.
@@ -501,14 +519,15 @@ def get_factor_exposure(portfolio: Portfolio = "total") -> _OUT_FACTORS:
 
 @mcp.tool(annotations=READ_ONLY)
 def get_performance(
-    portfolio: Portfolio = "total", rf: Optional[float] = None
+    portfolio: Portfolio, rf: Optional[float] = None
 ) -> _OUT_PERF:
     """Performance of recorded daily P&L (pnl.json), not a replay: return,
     volatility, Sharpe, Sortino, drawdowns, hit rate, alpha and beta to the
     benchmark, and each strategy's P&L split into beta and residual.
 
     Args:
-        portfolio: A book with recorded P&L, or "total" for all of them summed.
+        portfolio: Required. A book with recorded P&L, or "total" for all of
+            them summed.
         rf: Annual risk-free rate as a decimal, e.g. 0.04. Left out, the
             latest 13-week T-bill yield (^IRX); if that can't be read, an
             error asks for rf rather than taking 0%.
@@ -531,7 +550,7 @@ def get_performance(
             )
         hist = sys.modules["history"]
         books = hist.parse_pnl(json.loads(path.read_text(encoding="utf-8")))
-        target = portfolio.strip().lower() or "total"
+        target = _target(portfolio)
         frames = {b.name: qk.pnl_frame(b) for b in books}
         if not frames:
             raise _NoData("no recorded P&L")
@@ -695,13 +714,13 @@ def _trades() -> list[Any]:
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_ledger(portfolio: Portfolio = "total") -> _OUT_LEDGER:
+def get_ledger(portfolio: Portfolio) -> _OUT_LEDGER:
     """Positions as the recorded fills (trades.json) make them: quantity,
     average cost, realised P&L net of fees, unrealised P&L at the last close,
     and where the fills and positions.json disagree.
 
     Args:
-        portfolio: A book name, or "total" for every book with trades.
+        portfolio: Required. A book name, or "total" for every book with trades.
 
     Returns:
         dict: {portfolio, count, data, source}.
@@ -720,7 +739,7 @@ def get_ledger(portfolio: Portfolio = "total") -> _OUT_LEDGER:
         trades = _trades()
         if not trades:
             raise _NoData("no recorded trades: record a fill or import a blotter")
-        target = portfolio.strip().lower() or "total"
+        target = _target(portfolio)
         if target != "total":
             trades = [t for t in trades if t.portfolio == target]
             if not trades:

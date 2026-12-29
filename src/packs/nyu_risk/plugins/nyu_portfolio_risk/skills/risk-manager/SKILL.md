@@ -12,7 +12,7 @@ Read `.agents/skills/risk-dashboard/references/conventions.md` first, above all 
 ## 1. Which book
 
 - `list_portfolios()` (in code `from tools.nyu_risk_engine import list_portfolios`). None saved: say so and point to `/import-portfolio`; stop.
-- The user named one: use it. Several and none named: use `"total"` and say so. A management reader gets only `<fund>-aggregate`; never infer a single book's positions.
+- Pick the book as the conventions' "Which book" says. As a subagent given no book: return the saved names and ask which, with no figures. A management reader gets only `<fund>-aggregate`; never infer a single book's positions.
 
 ## 2. The numbers (one call each, quote them)
 
@@ -49,7 +49,7 @@ When the user asks what the book made or what a position cost, quote `get_ledger
 
 ## Write it
 
-- Headline: the book, its VaR and the one thing that matters most, in two lines.
+- First line: `Book: <name>`, the `portfolio` the engine returned. Then its VaR and the one thing that matters most, in two lines.
 - A table of the limits at warn or block (value, warn, block, on), then the adjustments.
 - Every VaR, ES and stress number labelled provisional (暫定), with `summary.prices_as_of`.
 - Working as a subagent: return the same, plus the raw figures you quoted as a short JSON block, so the main agent can pass them on.
