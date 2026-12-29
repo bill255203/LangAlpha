@@ -155,24 +155,30 @@ def measure(
 ) -> dict[str, Any]:
     """The book's figure for each limit, as a share of NAV, from the risk
     engine's figures (``refresh.compute_portfolio``). Without a NAV, gross
-    exposure stands in, and ``nav_source`` says so."""
+    exposure stands in, and ``nav_source`` says so; the gross limit is then
+    unknown (gross over itself is always 100%), not passed."""
     s = figures.get("summary", {})
     gross = s.get("gross_exposure") or 0.0
     nav_source = "funds.json"
+    assumed = not nav
     if not nav:
         nav, nav_source = gross, "assumed: gross exposure (set the book's nav in funds.json)"
     out: dict[str, Any] = {
         "nav": nav, "nav_source": nav_source, "values": {}, "detail": {},
-        "by_name": {}, "by_theme": {}, "themes_of": {},
+        "by_name": {}, "by_theme": {}, "themes_of": {}, "unpriced": [],
     }
     if not nav:
         return out
     by_name: dict[str, float] = {}
     themes_of: dict[str, set[str]] = {}
+    unpriced: set[str] = set()
     for h in figures.get("holdings", []):
         if h.get("theme"):
             themes_of.setdefault(_name(h), set()).add(h["theme"])
-        if h.get("exposure") is None or h.get("instrument_type") not in ("equity", "option"):
+        if h.get("instrument_type") not in ("equity", "option"):
+            continue
+        if h.get("exposure") is None:
+            unpriced.add(_name(h))
             continue
         by_name[_name(h)] = by_name.get(_name(h), 0.0) + h["exposure"]
     top_name = max(by_name, key=lambda k: abs(by_name[k]), default=None)
@@ -184,7 +190,7 @@ def measure(
     v["var_99_1d"] = var / nav if var is not None else None
     v["single_name"] = abs(by_name[top_name]) / nav if top_name else 0.0
     v["sector_net"] = abs(themes[top_theme]) / nav if top_theme else 0.0
-    v["gross"] = gross / nav
+    v["gross"] = None if assumed else gross / nav
     v["net"] = abs(s.get("net_exposure") or 0.0) / nav
     v["stress_loss"] = max(0.0, -worst) / nav if worst is not None else None
     v["drawdown"] = drawdown(pnl_rows, nav)
@@ -194,6 +200,7 @@ def measure(
     out["by_name"] = {k: abs(x) / nav for k, x in by_name.items()}
     out["by_theme"] = {k: abs(x) / nav for k, x in themes.items()}
     out["themes_of"] = {k: sorted(v) for k, v in themes_of.items()}
+    out["unpriced"] = sorted(unpriced)
     return out
 
 
@@ -208,9 +215,13 @@ def traded_rows(
     options) and the theme rows of their themes, before and after it, from
     two ``measure`` answers. The book's rows show only its largest name and
     theme; a trade that pushes a smaller one past a limit must not hide
-    behind a larger one already there. Untagged lines have no theme."""
+    behind a larger one already there. A theme given in another case or
+    spacing is the book's own spelling of it. A traded name with no price
+    can't be measured: its row is ``unknown``, and ``pre_trade`` blocks."""
     names = {n.upper() for n in names if n}
-    themes = set(themes) | {t for n in names for t in after.get("themes_of", {}).get(n, [])}
+    spelled = {" ".join(k.split()).casefold(): k for k in after.get("by_theme", {})}
+    themes = {spelled.get(" ".join(t.split()).casefold(), t) for t in themes if t}
+    themes |= {t for n in names for t in after.get("themes_of", {}).get(n, [])}
     rows = []
     for limit, keys, key in (
         ("single_name", sorted(names), "by_name"),
@@ -220,6 +231,8 @@ def traded_rows(
         for k in keys:
             value = after.get(key, {}).get(k, 0.0)
             status = "block" if value >= lv["block"] - _EPS else "warn" if value >= lv["warn"] - _EPS else "ok"
+            if limit == "single_name" and k in after.get("unpriced", []):
+                value, status = None, "unknown"
             rows.append({
                 "limit": limit, "what": DESCRIPTIONS[limit], "value": value,
                 "before": before.get(key, {}).get(k, 0.0), "warn": lv["warn"],
@@ -281,7 +294,9 @@ def pre_trade(
                 warnings.append(f"drawdown {r['value']:.1%} of NAV is past {r['warn']:.0%}: reduce risk")
             continue
         if r["value"] is None:
-            if adds_risk:
+            if adds_risk and r["limit"] == "gross":
+                warnings.append("gross can't be measured without the book's nav (set it in funds.json)")
+            elif adds_risk:
                 warnings.append(f"{r['limit']} could not be measured: check it by hand")
             continue
         worse = b.get("value") is None or r["value"] > b["value"] + _EPS
@@ -295,6 +310,10 @@ def pre_trade(
         elif r["status"] == "warn":
             warnings.append(f"{line} past warn {r['warn']:.1%}")
     for r in traded or []:
+        if r["status"] == "unknown":
+            if adds_risk:
+                reasons.append(f"{r['limit']} ({r['on']}): no price, so its size against the limit is unknown")
+            continue
         if r["value"] <= r["before"] + _EPS:
             continue
         line = f"{r['limit']} {r['value']:.1%} of NAV ({r['on']})"

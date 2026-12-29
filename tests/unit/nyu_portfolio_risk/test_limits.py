@@ -144,3 +144,31 @@ def test_a_trade_is_judged_on_the_name_and_theme_it_touches(lim):
     rows = lim.check(big, limits)
     v = lim.pre_trade(before, rows, adds_risk=True, traded=lim.traded_rows(before_m, big, limits, {"AAA"}))
     assert len([r for r in v["reasons"] if "single_name" in r]) == 1, v
+
+
+def test_without_a_nav_the_gross_limit_is_unknown_not_passed(lim):
+    limits = lim.effective()
+    rows = {r["limit"]: r for r in lim.check(lim.measure(_figures(), None), limits)}
+    assert rows["gross"]["status"] == "unknown", "gross over itself is always 100%"
+    v = lim.pre_trade(list(rows.values()), list(rows.values()), adds_risk=True)
+    assert any("nav" in w for w in v["warnings"]), v
+
+
+def test_a_traded_name_without_a_price_is_refused(lim):
+    limits = lim.effective()
+    f = _figures()
+    before = lim.measure(f, 1_000_000)
+    f["holdings"].append({"key": "NEW", "symbol": "NEW", "instrument_type": "equity", "exposure": None})
+    after = lim.measure(f, 1_000_000)
+    traded = lim.traded_rows(before, after, limits, {"NEW"})
+    assert traded[0]["status"] == "unknown"
+    rows = lim.check(after, limits)
+    assert lim.pre_trade(rows, rows, adds_risk=True, traded=traded)["decision"] == "block"
+    assert lim.pre_trade(rows, rows, adds_risk=False, traded=traded)["decision"] != "block", "selling it is fine"
+
+
+def test_a_theme_given_in_another_case_is_the_books_own(lim):
+    limits = lim.effective()
+    m = lim.measure(_figures(), 1_000_000)
+    rows = lim.traded_rows(m, m, limits, set(), {"TECH"})
+    assert [r["on"] for r in rows] == ["tech"]

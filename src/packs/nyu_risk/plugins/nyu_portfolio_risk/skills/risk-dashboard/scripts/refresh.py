@@ -492,6 +492,45 @@ class MarketData:
     risk_free: float | None = None
     #: Daily factor returns (decimal), one column per ``FACTORS`` name, or None.
     factors: pd.DataFrame | None = None
+    #: Yahoo's sector of each untagged stock (an option's underlying), or
+    #: None where Yahoo gives none (an ETF, a fund, an unknown symbol).
+    sectors: dict[str, str | None] = field(default_factory=dict)
+
+
+def _theme_key(theme: str) -> str:
+    """Themes compare without case or extra spaces: "Tech" and " tech" are one."""
+    return " ".join(theme.split()).casefold()
+
+
+def _sector_symbol(p: Position) -> str | None:
+    """The symbol whose sector a line takes: a stock's own, an option's
+    underlying. Other instruments (ETFs, futures, cash) take none."""
+    if p.instrument_type == "equity":
+        return p.symbol.upper()
+    if p.instrument_type == "option" and p.underlying:
+        return p.underlying.upper()
+    return None
+
+
+def themes_of(positions: list[Position], md: MarketData) -> dict[str, tuple[str, str]]:
+    """Each line's theme and where it came from, by key: the one written on the
+    position ("manual"), else Yahoo's sector ("yahoo sector"). A line with
+    neither is left out. Spellings that differ only in case or spacing are
+    one theme, written as the first one seen."""
+    spelled: dict[str, str] = {}
+    out: dict[str, tuple[str, str]] = {}
+    for p in positions:
+        if p.theme.strip():
+            theme, source = p.theme.strip(), "manual"
+        else:
+            sym = _sector_symbol(p)
+            sector = md.sectors.get(sym) if sym else None
+            if not sector:
+                continue
+            theme, source = sector, "yahoo sector"
+        theme = spelled.setdefault(_theme_key(theme), theme)
+        out[p.key] = (theme, source)
+    return out
 
 
 def _fx_symbol(currency: str) -> str:
@@ -560,7 +599,21 @@ def compute_portfolio(
         tuple[Position, dict[str, Any], float, float]
     ] = []  # pos, greeks, spot, sigma
 
+    themes = themes_of(positions, md)
+    no_theme = sorted(
+        {_sector_symbol(p) for p in positions if _sector_symbol(p) and p.key not in themes}
+    )
+    if no_theme:
+        gaps.append(
+            {
+                "symbol": ", ".join(no_theme),
+                "issue": "no theme written and no Yahoo sector found:"
+                " left out of the sector (theme) limit; write a theme on the position",
+            }
+        )
+
     for p in positions:
+        theme, theme_source = themes.get(p.key, ("", None))
         h: dict[str, Any] = {
             "key": p.key,
             "symbol": p.symbol,
@@ -568,7 +621,8 @@ def compute_portfolio(
             "quantity": p.quantity,
             "multiplier": p.multiplier,
             "strategy": p.strategy,
-            "theme": p.theme,
+            "theme": theme,
+            "theme_source": theme_source,
             "currency": p.currency,
             "price": None,
             "price_source": None,
@@ -1142,7 +1196,41 @@ def fetch_market_data(
         options=fetch_option_quotes(positions),
         risk_free=risk_free,
         factors=fetch_french_factors(start) if factors else None,
+        sectors=fetch_sectors(
+            sorted({s for p in positions if not p.theme.strip() and (s := _sector_symbol(p))})
+        ),
     )
+
+
+def _sector_tools(symbol: str) -> str | None:
+    reply = importlib.import_module("tools.yf_fundamentals").get_company_info(symbol)
+    data = (reply or {}).get("data") or {}
+    return data.get("sector") or None
+
+
+def _sector_yf(symbol: str) -> str | None:
+    import yfinance as yf
+
+    return (yf.Ticker(symbol).info or {}).get("sector") or None
+
+
+def fetch_sectors(symbols: list[str]) -> dict[str, str | None]:
+    """Yahoo's sector of each symbol, through the computer's data tools when
+    importable, else yfinance. None where Yahoo has none (ETFs, funds) or
+    the lookup failed: the line is then left out of the theme limit, and
+    ``compute_portfolio`` lists it among the gaps."""
+    out: dict[str, str | None] = {}
+    for sym in symbols:
+        sector = None
+        for lookup in (_sector_tools, _sector_yf):
+            try:
+                sector = lookup(sym)
+            except Exception:  # noqa: BLE001 - try the next source, then none
+                sector = None
+            if sector:
+                break
+        out[sym] = sector
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -1192,6 +1280,15 @@ def run(
     }
 
 
+def _same_theme(a: str, b: str) -> str:
+    """One contract held in two books: their theme if they agree (in any case
+    or spacing) or only one has one; none if they differ, so the sector is
+    looked up rather than a made-up theme "multiple" counted as an industry."""
+    if not a.strip() or not b.strip():
+        return a.strip() or b.strip()
+    return a if " ".join(a.split()).casefold() == " ".join(b.split()).casefold() else ""
+
+
 def _distinct(positions: list[Position]) -> list[Position]:
     """Positions across books, the same contract in two books summed into one row."""
     merged: dict[str, Position] = {}
@@ -1204,7 +1301,7 @@ def _distinct(positions: list[Position]) -> list[Position]:
                     "quantity": q.quantity + p.quantity,
                     "portfolio": "total",
                     "strategy": q.strategy if q.strategy == p.strategy else "multiple",
-                    "theme": q.theme if q.theme == p.theme else "multiple",
+                    "theme": _same_theme(q.theme, p.theme),
                 }
             )
         else:

@@ -34,7 +34,7 @@ optimize_book(portfolio="pm_equity", methods=["black_litterman"],
 | Risk aversion, τ | δ = 2.5, τ = 0.05 |
 | Long-only | yes |
 | Name cap | the book's `single_name` block (check_limits), turned into a share of the stock sleeve (`caps.max_weight`) |
-| Theme cap | the book's `sector_net` block, the same way (`caps.theme_cap`); untagged names have none |
+| Theme cap | the book's `sector_net` block, the same way (`caps.theme_cap`); an untagged stock takes its Yahoo sector; one with neither has none |
 | Risk-free | latest `^IRX`, or the rate the user gave (`rf_source`) |
 | Orders | whole shares at the last close, target minus held |
 

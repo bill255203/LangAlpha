@@ -333,3 +333,62 @@ def test_parse_french_csv(rf):
     assert f.loc["2026-10-30", "HML"] == pytest.approx(0.0135)
     mom = rf.parse_french_csv("notes\n,Mom\n20261030,  -1.09\n")
     assert list(mom.columns) == ["Mom"]
+
+
+# ---------------------------------------------------------------------------
+# Themes: written, else Yahoo's sector
+# ---------------------------------------------------------------------------
+
+
+def test_an_untagged_stock_takes_its_yahoo_sector(rf):
+    """A theme written on the position wins; an untagged stock (or an
+    option, through its underlying) takes Yahoo's sector; one with neither
+    is listed among the gaps, never silently left out."""
+    closes, _ = _market(rf)
+    P = rf.Position
+    spot = float(closes["AAA"].iloc[-1])
+    book = [
+        P("t", "AAA", "equity", 100),                       # Yahoo: Technology
+        P("t", "BBB", "equity", 100, theme=" technology "),  # written, other spelling
+        P("t", "AAA C", "option", 1, strike=round(spot), expiry=date(2027, 3, 19), right="C",
+          underlying="AAA", multiplier=100.0),
+        P("t", "EUROSTK", "equity", 10, currency="EUR"),    # Yahoo has none
+        P("t", "BNDX", "etf", 10),                          # ETFs take no sector
+    ]
+    md = rf.MarketData(as_of=AS_OF, closes=closes, risk_free=0.04,
+                       sectors={"AAA": "Technology", "EUROSTK": None})
+    out = rf.compute_portfolio("t", book, md, scenarios=[])
+    by_key = {h["key"]: h for h in out["holdings"]}
+    assert (by_key["AAA"]["theme"], by_key["AAA"]["theme_source"]) == ("Technology", "yahoo sector")
+    opt = next(h for h in out["holdings"] if h["instrument_type"] == "option")
+    assert opt["theme"] == "Technology"
+    # Case and spacing don't make a second industry; the first spelling names it.
+    assert by_key["BBB"]["theme"] == "Technology" and by_key["BBB"]["theme_source"] == "manual"
+    assert set(out["by_theme"]) == {"Technology", "(none)"}
+    gap = next(g for g in out["gaps"] if "no Yahoo sector" in g["issue"])
+    assert gap["symbol"] == "EUROSTK", "the ETF is not reported: it has no sector by design"
+
+
+def test_sectors_come_from_the_tools_then_yfinance(rf, monkeypatch):
+    calls = []
+
+    def tools(sym):
+        calls.append(("tools", sym))
+        if sym == "AAA":
+            return "Technology"
+        raise ImportError("no tools here")
+
+    def yf(sym):
+        calls.append(("yf", sym))
+        return {"BBB": "Energy"}.get(sym)
+
+    monkeypatch.setattr(rf, "_sector_tools", tools)
+    monkeypatch.setattr(rf, "_sector_yf", yf)
+    assert rf.fetch_sectors(["AAA", "BBB", "SPY"]) == {"AAA": "Technology", "BBB": "Energy", "SPY": None}
+    assert ("yf", "AAA") not in calls
+
+
+def test_a_contract_in_two_books_keeps_a_real_theme(rf):
+    assert rf._same_theme("Tech", " tech") == "Tech"
+    assert rf._same_theme("", "Energy") == "Energy"
+    assert rf._same_theme("Tech", "Energy") == "", "never a made-up industry called 'multiple'"

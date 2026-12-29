@@ -108,6 +108,15 @@ def _position(name: str, row: dict[str, Any]) -> Any:
     )
 
 
+
+def _same_theme(a: str, b: str) -> str:
+    """One contract held in two books: their theme if they agree (in any case
+    or spacing) or only one has one; none if they differ, so the sector is
+    looked up rather than a made-up theme "multiple" counted as an industry."""
+    if not a.strip() or not b.strip():
+        return a.strip() or b.strip()
+    return a if " ".join(a.split()).casefold() == " ".join(b.split()).casefold() else ""
+
 class PositionsFile(BookFile):
     readme = _README
     file = POSITIONS_FILE
@@ -124,7 +133,7 @@ class PositionsFile(BookFile):
 
     async def fetch_aggregate(self, conn: Any, book: funds.Book) -> list[Any]:
         """Every book of the fund netted by instrument; a tag the books
-        disagree on reads "multiple"."""
+        disagree on reads "multiple" (a theme they disagree on is left empty, see ``_same_theme``)."""
         names = dict(book.nets)
         merged: dict[str, Any] = {}
         for row in await funds.rows(conn, _SELECT, list(names)):
@@ -137,7 +146,7 @@ class PositionsFile(BookFile):
                 q,
                 quantity=q.quantity + p.quantity,
                 strategy=q.strategy if q.strategy == p.strategy else "multiple",
-                theme=q.theme if q.theme == p.theme else "multiple",
+                theme=_same_theme(q.theme, p.theme),
                 notes="",
             )
         return [p for p in merged.values() if abs(p.quantity) > 1e-9]

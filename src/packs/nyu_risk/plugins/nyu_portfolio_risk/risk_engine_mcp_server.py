@@ -35,6 +35,7 @@ try:
 except ModuleNotFoundError:  # imported as a package module (tests)
     from mcp_servers._bootstrap import MCPServer
 
+import dataclasses
 import hashlib
 import importlib
 import json
@@ -821,6 +822,13 @@ def _after_trades(
         md = refresh.fetch_market_data(
             [p for ps in state["books"].values() for p in ps] + after_positions
         )
+    # A new untagged name takes its Yahoo sector, as the book's own lines do.
+    unseen = sorted(
+        {s for p in after_positions if not p.theme.strip() and (s := refresh._sector_symbol(p))}
+        - set(md.sectors)
+    )
+    if unseen:
+        md = dataclasses.replace(md, sectors={**md.sectors, **refresh.fetch_sectors(unseen)})
     after = refresh.compute_portfolio(name + "+trades", after_positions, md)
     measured_after, after_rows = _limit_rows(after, nav, pnl, limits)
     # The names and themes the trades touch, not only the book's largest.
